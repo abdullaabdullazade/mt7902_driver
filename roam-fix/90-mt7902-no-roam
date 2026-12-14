@@ -1,0 +1,28 @@
+#!/bin/bash
+# NetworkManager dispatcher hook: pin the Wi-Fi network to the access point it
+# just joined and turn off wpa_supplicant's background scan, so the MT7902
+# never roams. On mt7921e the firmware can stop transmitting after a roam:
+# every authentication then times out, on every AP, until the module is
+# reloaded (openwrt/mt76#1167).
+#
+# Each new activation (reconnect, another building) starts with a fresh,
+# unpinned network, so moving around still works; only the AP in use is pinned.
+IFACE="$1"; ACTION="$2"
+[ "$ACTION" = "up" ] || exit 0
+[ -d "/sys/class/net/$IFACE/wireless" ] || exit 0
+
+BSSID=$(iw dev "$IFACE" link 2>/dev/null | awk '/^Connected to/{print $3}')
+[ -n "$BSSID" ] || exit 0
+
+WS=fi.w1.wpa_supplicant1
+IPATH=$(busctl call $WS /fi/w1/wpa_supplicant1 $WS GetInterface s "$IFACE" 2>/dev/null |
+        awk '{print $2}' | tr -d '"')
+[ -n "$IPATH" ] || exit 0
+NPATH=$(busctl get-property $WS "$IPATH" $WS.Interface CurrentNetwork 2>/dev/null |
+        awk '{print $2}' | tr -d '"')
+[ -n "$NPATH" ] && [ "$NPATH" != "/" ] || exit 0
+
+if busctl set-property $WS "$NPATH" $WS.Network Properties 'a{sv}' 2 \
+        bssid s "$BSSID" bgscan s ''; then
+    logger -t mt7902-no-roam "$IFACE pinned to $BSSID, roaming off"
+fi

@@ -6,7 +6,7 @@
 # blacklists and services. The distribution's own modules and firmware are
 # never touched — only files no package owns.
 #
-# Usage: sudo ./uninstall.sh [--all|--wifi|--bt] [--keep-fw] [--no-reboot]
+# Usage: sudo ./uninstall.sh [--all|--wifi|--bt|--roam-fix] [--keep-fw] [--no-reboot]
 #
 
 set -e
@@ -27,6 +27,7 @@ RM_WIFI=false
 RM_BT=false
 KEEP_FW=false
 NO_REBOOT=false
+RM_ROAM_FIX=false
 
 show_banner() {
     echo ""
@@ -55,14 +56,15 @@ for arg in "$@"; do
         --bt)        RM_BT=true ;;
         --keep-fw)   KEEP_FW=true ;;
         --no-reboot) NO_REBOOT=true ;;
+        --roam-fix)  RM_ROAM_FIX=true ;;
         -h|--help)   show_banner
-                     echo "  Usage: sudo $0 [--all|--wifi|--bt] [--keep-fw] [--no-reboot]"
+                     echo "  Usage: sudo $0 [--all|--wifi|--bt|--roam-fix] [--keep-fw] [--no-reboot]"
                      echo ""; exit 0 ;;
         *)           echo "Unknown option: $arg"; exit 1 ;;
     esac
 done
 # Only flags that do not pick a component were given: remove everything
-if [ "$RM_WIFI" = false ] && [ "$RM_BT" = false ]; then
+if [ "$RM_WIFI" = false ] && [ "$RM_BT" = false ] && [ "$RM_ROAM_FIX" = false ]; then
     RM_WIFI=true; RM_BT=true
 fi
 
@@ -70,9 +72,28 @@ if [ "$EUID" -ne 0 ]; then
     echo -e "${RED}✗ Run this script with sudo${NC}"; exit 1
 fi
 
+remove_roam_fix() {
+    step "Removing the roaming fix"
+    if command -v systemctl &>/dev/null; then
+        systemctl disable --now mt7902-wifi-watchdog.service >/dev/null 2>&1 || true
+    fi
+    rm -f /etc/systemd/system/mt7902-wifi-watchdog.service \
+          /usr/local/sbin/mt7902-wifi-watchdog \
+          /etc/NetworkManager/dispatcher.d/90-mt7902-no-roam
+    command -v systemctl &>/dev/null && systemctl daemon-reload 2>/dev/null || true
+    ok "No-roam hook and watchdog removed"
+}
+
 show_banner
 echo -e "${DIM}────────────────────────────────────────────────────────${NC}"
 echo ""
+
+# Only the roaming fix: no driver changes, so nothing else to do and no reboot
+if [ "$RM_WIFI" = false ] && [ "$RM_BT" = false ]; then
+    remove_roam_fix
+    echo ""
+    exit 0
+fi
 
 if [ "$RM_WIFI" = true ]; then
     step "Removing WiFi drivers"
@@ -100,6 +121,8 @@ if [ "$RM_WIFI" = true ]; then
 
     rm -f /etc/modprobe.d/blacklist-mt7921.conf /etc/modprobe.d/blacklist-mt7902.conf
     ok "Blacklists of the in-kernel drivers removed"
+
+    remove_roam_fix
 fi
 
 if [ "$RM_BT" = true ]; then

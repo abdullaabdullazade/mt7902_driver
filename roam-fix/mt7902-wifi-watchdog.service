@@ -1,0 +1,11 @@
+[Unit]
+Description=Reload the MT7902 Wi-Fi driver when its firmware hangs
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/mt7902-wifi-watchdog
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

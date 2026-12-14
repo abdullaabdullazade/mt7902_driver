@@ -42,11 +42,12 @@ Arch and derivatives (Manjaro, EndeavourOS, CachyOS, …) and openSUSE.
 | `--clean-firmware` | remove stale firmware copies left by older versions of this installer |
 | `--force-custom` | build a driver even on a kernel that supports the card |
 | `--upgrade-kernel` | move to a kernel with built-in support instead (see below) |
+| `--roam-fix` | only the fix for WiFi dying after roaming ([below](#wifi-dies-after-moving-between-access-points)) |
 
 ## Uninstall
 
 ```sh
-sudo ./uninstall.sh            # everything; --wifi / --bt / --keep-fw / --no-reboot
+sudo ./uninstall.sh            # everything; --wifi / --bt / --roam-fix / --keep-fw / --no-reboot
 ```
 
 Removes every driver this repository installs (including ones from older
@@ -141,6 +142,47 @@ sudo modprobe mt7902 mcu_bypass=1                      # force load an unrespons
 
 </details>
 
+### WiFi dies after moving between access points
+
+I hit this on my own laptop (Fedora, kernel 7.3, the kernel's own `mt7921e`).
+The WiFi at work has two 2.4 GHz access points with the same name. The laptop
+connected, worked for a while, then sat on "connecting" forever. Disconnecting,
+turning WiFi off and on, even switching to my phone's hotspot — nothing
+connected until I rebooted.
+
+The kernel log shows why. The card roams to the other access point, and from
+then on no access point answers, not even the one it was using a second ago:
+
+```
+wlo1: disconnect from AP 2e:5a:… for new auth to 36:a4:…
+wlo1: send auth to 36:a4:… (try 3/3)
+wlo1: authentication with 36:a4:… timed out
+wlo1: authentication with 2e:5a:… timed out
+wpa_supplicant: Reject scan trigger since one is already pending
+```
+
+Two weeks of my logs had over 100 of these across 8 access points, my phone
+among them — so it is the card, not the network: after the roam its firmware
+stops transmitting. Same as [openwrt/mt76#1167](https://github.com/openwrt/mt76/issues/1167)
+(still open; [#1115](https://github.com/openwrt/mt76/issues/1115) for 2.4 GHz).
+Only reloading the driver brings it back. Windows on the same laptop, with
+MediaTek's own driver, never had it.
+
+```sh
+sudo ./install.sh --roam-fix     # builds nothing, no reboot
+journalctl -t mt7902-no-roam -t mt7902-wifi-watchdog   # what it did
+sudo ./uninstall.sh --roam-fix   # removes it
+```
+
+It does two things. A NetworkManager hook keeps the connection on the access
+point it joined and turns off background scanning, so the card does not roam;
+the next connection (another room, another building) starts fresh, so moving
+around still works. And a small service reloads the driver after 3 timeouts
+in 90 seconds — WiFi is back in about 20 seconds instead of a reboot. Works
+with every driver here and the kernel's own; the hook needs NetworkManager
+with wpa_supplicant (not `iwd`). If 2.4 GHz still fails, try with Bluetooth
+off: on 2.4 GHz the two share the radio.
+
 ## Moving to a kernel with built-in support
 
 | Distribution | How to get 7.1 or newer |
@@ -162,6 +204,7 @@ firmware/                  MT7902 WiFi + Bluetooth firmware, identical to linux-
 mt7902/                    mt7902e — default WiFi driver, with the fixes below
 mt76/                      mt76 — newer WiFi driver for 6.12+
 gen4-mt7902/               vendor WiFi driver, last resort
+roam-fix/                  --roam-fix: no-roam NetworkManager hook + driver watchdog
 bluetooth-dkms/            builds Bluetooth for each kernel through DKMS
 mt7902_temp/               Bluetooth sources per kernel version
 ```
