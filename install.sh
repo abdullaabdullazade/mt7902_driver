@@ -26,6 +26,7 @@ DO_KERNEL_UPGRADE=false
 SKIP_CARD_CHECK=false
 NO_REBOOT=false
 CLEAN_FIRMWARE=false
+DO_ROAM_FIX=false
 REPO_URL="https://github.com/abdullaabdullazade/mt7902_driver"
 WIFI_DRIVER_USED=""
 LAST_MODPROBE_ERR=""
@@ -133,6 +134,9 @@ usage() {
                   refused under Secure Boot. Asks first, never reboots.
     --no-card-check
                   Install even when no MT7902 is present on the PCI bus
+    --roam-fix    Only install the roaming fix: keep WiFi on the AP it joined
+                  and reload the driver if the firmware hangs. Builds
+                  nothing, does not reboot.
     -h, --help    Show this message
 
   Examples:
@@ -160,6 +164,7 @@ for arg in "$@"; do
         --no-reboot) NO_REBOOT=true ;;
         --upgrade-kernel) DO_KERNEL_UPGRADE=true ;;
         --no-card-check) SKIP_CARD_CHECK=true ;;
+        --roam-fix) DO_ROAM_FIX=true ;;
         -h|--help)  usage ;;
         *)          echo "Unknown option: $arg"; usage ;;
     esac
@@ -1434,6 +1439,43 @@ install_bt() {
     fi
 }
 
+# ── roaming fix ───────────────────────────────────────────────
+# After a roam the MT7902 firmware can stop transmitting: every auth times
+# out, on every AP, and only a module reload brings it back
+# (openwrt/mt76#1167). Stop the roams, and recover if it happens anyway.
+install_roam_fix() {
+    step "Installing the roaming fix"
+    local src="$SCRIPT_DIR/roam-fix"
+    local dispatcher_dir=/etc/NetworkManager/dispatcher.d
+
+    if [ -d "$dispatcher_dir" ] && command -v busctl &>/dev/null && command -v iw &>/dev/null; then
+        install -m 755 "$src/90-mt7902-no-roam" "$dispatcher_dir/90-mt7902-no-roam"
+        command -v systemctl &>/dev/null &&
+            systemctl enable --now NetworkManager-dispatcher.service &>/dev/null || true
+        ok "WiFi stays on the AP it joins (from the next connection on)"
+    else
+        warn "NetworkManager, busctl or iw missing — skipped the no-roam hook"
+    fi
+
+    if command -v systemctl &>/dev/null && command -v journalctl &>/dev/null; then
+        install -m 755 "$src/mt7902-wifi-watchdog" /usr/local/sbin/mt7902-wifi-watchdog
+        install -m 644 "$src/mt7902-wifi-watchdog.service" /etc/systemd/system/mt7902-wifi-watchdog.service
+        command -v restorecon &>/dev/null &&
+            restorecon "$dispatcher_dir/90-mt7902-no-roam" /usr/local/sbin/mt7902-wifi-watchdog \
+                /etc/systemd/system/mt7902-wifi-watchdog.service 2>/dev/null || true
+        systemctl daemon-reload
+        if systemctl enable --now mt7902-wifi-watchdog.service &>/dev/null; then
+            ok "Watchdog running: reloads the driver after 3 auth timeouts in 90 s"
+        else
+            warn "Watchdog installed but did not start: systemctl status mt7902-wifi-watchdog"
+        fi
+    else
+        warn "No systemd — skipped the watchdog"
+    fi
+    echo -e "      ${DIM}Logs:   journalctl -t mt7902-no-roam -t mt7902-wifi-watchdog${NC}"
+    echo -e "      ${DIM}Remove: sudo ./uninstall.sh --roam-fix${NC}"
+}
+
 # ── main ──────────────────────────────────────────────────────
 detect_distro
 show_banner
@@ -1445,6 +1487,12 @@ check_shadowing_firmware
 
 if [ "$DO_KERNEL_UPGRADE" = true ]; then
     upgrade_kernel || true
+    exit 0
+fi
+
+if [ "$DO_ROAM_FIX" = true ]; then
+    install_roam_fix
+    echo ""
     exit 0
 fi
 
@@ -1483,6 +1531,9 @@ if [ "$DO_WIFI" = true ] && \
             echo -e "${DIM}────────────────────────────────────────────────────────${NC}"
             echo -e "  ${GREEN}${BOLD}Nothing to install.${NC}"
             echo -e "  ${WHITE}WiFi driver:${NC} ${CYAN}${WIFI_DRIVER_USED}${NC}"
+            echo ""
+            echo -e "  ${DIM}WiFi dies after moving between access points? Run:${NC}"
+            echo -e "    ${DIM}sudo ./install.sh --roam-fix${NC}"
             echo ""
             exit 0
         fi

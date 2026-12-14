@@ -1,0 +1,35 @@
+#!/bin/bash
+# Reload the MT7902 driver when its firmware stops transmitting: 3 or more
+# "authentication ... timed out" within 90 s. rfkill and restarting
+# NetworkManager do not recover the card, only a module reload does
+# (openwrt/mt76#1167). Reloads at most once every 3 minutes.
+WINDOW=90; THRESHOLD=3; COOLDOWN=180
+
+# whichever module drives 14c3:7902: in-tree mt7921e, or an out-of-tree one
+mt7902_module() {
+    local d
+    for d in /sys/bus/pci/devices/*; do
+        [ "$(cat "$d/vendor" 2>/dev/null)" = 0x14c3 ] || continue
+        [ "$(cat "$d/device" 2>/dev/null)" = 0x7902 ] || continue
+        [ -e "$d/driver/module" ] && basename "$(readlink -f "$d/driver/module")" && return
+    done
+}
+
+hits=(); last_reload=0
+journalctl -k -f -n0 -o cat | while read -r line; do
+    [[ "$line" == *"authentication with "*" timed out"* ]] || continue
+    now=$(date +%s)
+    kept=("$now")
+    for t in "${hits[@]}"; do (( now - t <= WINDOW )) && kept+=("$t"); done
+    hits=("${kept[@]}")
+    (( ${#hits[@]} >= THRESHOLD && now - last_reload >= COOLDOWN )) || continue
+
+    mod=$(mt7902_module)
+    if [ -z "$mod" ]; then
+        logger -t mt7902-wifi-watchdog "auth timeouts, but no driver bound to 14c3:7902"
+        hits=(); continue
+    fi
+    logger -t mt7902-wifi-watchdog "${#hits[@]} auth timeouts in ${WINDOW}s, reloading $mod"
+    modprobe -r "$mod" && sleep 2 && modprobe "$mod"
+    last_reload=$now; hits=()
+done
