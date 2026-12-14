@@ -170,18 +170,36 @@ MediaTek's own driver, never had it.
 
 ```sh
 sudo ./install.sh --roam-fix     # builds nothing, no reboot
-journalctl -t mt7902-no-roam -t mt7902-wifi-watchdog   # what it did
+journalctl -t mt7902-no-roam -t mt7902-smart-roam -t mt7902-wifi-watchdog   # what it did
 sudo ./uninstall.sh --roam-fix   # removes it
 ```
 
-It does two things. A NetworkManager hook keeps the connection on the access
-point it joined and turns off background scanning, so the card does not roam;
-the next connection (another room, another building) starts fresh, so moving
-around still works. And a small service reloads the driver after 3 timeouts
-in 90 seconds — WiFi is back in about 20 seconds instead of a reboot. Works
-with every driver here and the kernel's own; the hook needs NetworkManager
+It does three things:
+
+1. **No roaming in place.** A NetworkManager hook keeps the connection on the
+   access point it joined and turns off background scanning. The roam is what
+   hangs the firmware, so it never happens.
+2. **Moving to a stronger AP the safe way.** Staying on one AP has its own
+   problem: walk to another room and the signal gets weak. So a small service
+   checks the signal every 15 seconds, and when it drops to -72 dBm or below
+   and the same network has an AP at least 10 dB stronger, it reconnects to
+   that AP — a fresh connection, during which NetworkManager also resets the
+   interface — instead of roaming. That is a gap of about 7 seconds, where
+   Windows roams without one, but only when the signal really is weak. It
+   waits 2 minutes before the next move, so it does not bounce between two
+   APs. The thresholds are environment variables in
+   `/etc/systemd/system/mt7902-smart-roam.service`
+   (`WEAK`, `BETTER_BY`, `CHECK`, `SCAN_GAP`, `SWITCH_GAP`; `DRY_RUN=1` only logs).
+3. **Recovering if it hangs anyway.** A watchdog reloads the driver after 3
+   timeouts in 90 seconds — WiFi is back in about 20 seconds instead of a reboot.
+
+Works with every driver here and the kernel's own; it needs NetworkManager
 with wpa_supplicant (not `iwd`). If 2.4 GHz still fails, try with Bluetooth
 off: on 2.4 GHz the two share the radio.
+
+The reconnect itself is tested on my laptop (7 s, then pinned to the new AP)
+and the AP choice against a sample scan; the full automatic move has not yet
+run at a site with several APs. Reports welcome.
 
 ## Moving to a kernel with built-in support
 
@@ -204,7 +222,7 @@ firmware/                  MT7902 WiFi + Bluetooth firmware, identical to linux-
 mt7902/                    mt7902e — default WiFi driver, with the fixes below
 mt76/                      mt76 — newer WiFi driver for 6.12+
 gen4-mt7902/               vendor WiFi driver, last resort
-roam-fix/                  --roam-fix: no-roam NetworkManager hook + driver watchdog
+roam-fix/                  --roam-fix: no-roam hook, smart roaming, driver watchdog
 bluetooth-dkms/            builds Bluetooth for each kernel through DKMS
 mt7902_temp/               Bluetooth sources per kernel version
 ```

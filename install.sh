@@ -134,7 +134,8 @@ usage() {
                   refused under Secure Boot. Asks first, never reboots.
     --no-card-check
                   Install even when no MT7902 is present on the PCI bus
-    --roam-fix    Only install the roaming fix: keep WiFi on the AP it joined
+    --roam-fix    Only install the roaming fix: keep WiFi on the AP it joined,
+                  move to a stronger AP by reconnecting instead of roaming,
                   and reload the driver if the firmware hangs. Builds
                   nothing, does not reboot.
     -h, --help    Show this message
@@ -1469,10 +1470,23 @@ install_roam_fix() {
         else
             warn "Watchdog installed but did not start: systemctl status mt7902-wifi-watchdog"
         fi
+        if command -v nmcli &>/dev/null && command -v iw &>/dev/null; then
+            install -m 755 "$src/mt7902-smart-roam" /usr/local/sbin/mt7902-smart-roam
+            install -m 644 "$src/mt7902-smart-roam.service" /etc/systemd/system/mt7902-smart-roam.service
+            command -v restorecon &>/dev/null &&
+                restorecon /usr/local/sbin/mt7902-smart-roam \
+                    /etc/systemd/system/mt7902-smart-roam.service 2>/dev/null || true
+            systemctl daemon-reload
+            if systemctl enable --now mt7902-smart-roam.service &>/dev/null; then
+                ok "Weak signal (-72 dBm): moves to an AP 10 dB stronger by reconnecting"
+            else
+                warn "Smart roaming installed but did not start: systemctl status mt7902-smart-roam"
+            fi
+        fi
     else
         warn "No systemd — skipped the watchdog"
     fi
-    echo -e "      ${DIM}Logs:   journalctl -t mt7902-no-roam -t mt7902-wifi-watchdog${NC}"
+    echo -e "      ${DIM}Logs:   journalctl -t mt7902-no-roam -t mt7902-smart-roam -t mt7902-wifi-watchdog${NC}"
     echo -e "      ${DIM}Remove: sudo ./uninstall.sh --roam-fix${NC}"
 }
 

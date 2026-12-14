@@ -76,12 +76,15 @@ remove_roam_fix() {
     step "Removing the roaming fix"
     if command -v systemctl &>/dev/null; then
         systemctl disable --now mt7902-wifi-watchdog.service >/dev/null 2>&1 || true
+        systemctl disable --now mt7902-smart-roam.service >/dev/null 2>&1 || true
     fi
     rm -f /etc/systemd/system/mt7902-wifi-watchdog.service \
           /usr/local/sbin/mt7902-wifi-watchdog \
+          /etc/systemd/system/mt7902-smart-roam.service \
+          /usr/local/sbin/mt7902-smart-roam \
           /etc/NetworkManager/dispatcher.d/90-mt7902-no-roam
     command -v systemctl &>/dev/null && systemctl daemon-reload 2>/dev/null || true
-    ok "No-roam hook and watchdog removed"
+    ok "No-roam hook, smart roaming and watchdog removed"
 }
 
 show_banner

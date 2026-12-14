@@ -1,0 +1,11 @@
+[Unit]
+Description=Move MT7902 Wi-Fi to a stronger AP without in-place roaming
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/mt7902-smart-roam
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

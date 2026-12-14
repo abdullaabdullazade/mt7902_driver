@@ -1,0 +1,64 @@
+#!/bin/bash
+# Windows-like roaming for the MT7902 without wpa_supplicant's in-place
+# reassociation, which is what hangs the firmware (openwrt/mt76#1167).
+# The no-roam hook keeps each connection on its AP; this moves to a clearly
+# stronger AP of the same network when the signal gets weak, through a fresh
+# activation (NetworkManager disconnects, resets the interface, connects).
+WEAK=${WEAK:--72}            # dBm: look for a better AP below this
+BETTER_BY=${BETTER_BY:-10}   # dB: the other AP must be this much stronger
+CHECK=${CHECK:-15}           # s between signal checks
+SCAN_GAP=${SCAN_GAP:-60}     # s between scans we trigger
+SWITCH_GAP=${SWITCH_GAP:-120} # s after a switch before the next one
+DRY_RUN=${DRY_RUN:-0}
+
+last_scan=0; last_switch=0
+
+wifi_iface() {
+    local d
+    for d in /sys/class/net/*/wireless; do
+        d=${d%/wireless}; d=${d##*/}
+        iw dev "$d" link 2>/dev/null | grep -q '^Connected to' && { echo "$d"; return; }
+    done
+}
+
+# strongest other BSS of the same SSID from the scan cache: "<bssid> <dBm>"
+best_other_bss() {
+    iw dev "$1" scan dump 2>/dev/null | awk -v ssid="$2" -v cur="$3" '
+        /^BSS /    { bss = substr($2, 1, 17); sig = ""; next }
+        /\tsignal:/ { sig = int($2); next }
+        /\tSSID: / { s = substr($0, index($0, "SSID: ") + 6)
+                     if (s == ssid && bss != cur && sig != "" && (best == "" || sig > bestsig)) {
+                         best = bss; bestsig = sig } }
+        END { if (best != "") print best, bestsig }'
+}
+
+while sleep "$CHECK"; do
+    iface=$(wifi_iface) || true
+    [ -n "$iface" ] || continue
+    link=$(iw dev "$iface" link)
+    cur=$(awk '/^Connected to/{print $3}' <<<"$link")
+    sig=$(awk '/signal:/{print $2}' <<<"$link")
+    ssid=$(sed -n 's/^\tSSID: //p' <<<"$link")
+    [ -n "$sig" ] && [ -n "$ssid" ] || continue
+    (( sig <= WEAK )) || continue
+
+    now=$(date +%s)
+    (( now - last_switch >= SWITCH_GAP )) || continue
+    if (( now - last_scan >= SCAN_GAP )); then
+        nmcli device wifi rescan ifname "$iface" 2>/dev/null
+        last_scan=$now
+        sleep 5
+    fi
+
+    read -r best best_sig <<<"$(best_other_bss "$iface" "$ssid" "$cur")"
+    [ -n "$best" ] || continue
+    (( best_sig - sig >= BETTER_BY )) || continue
+
+    uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface")
+    [ -n "$uuid" ] || continue
+    logger -t mt7902-smart-roam "$ssid: $cur at ${sig} dBm, moving to $best at ${best_sig} dBm"
+    [ "$DRY_RUN" = 1 ] && { last_switch=$now; continue; }
+    nmcli connection up uuid "$uuid" ifname "$iface" ap "$best" >/dev/null 2>&1 ||
+        logger -t mt7902-smart-roam "switch to $best failed, NetworkManager will reconnect"
+    last_switch=$(date +%s)
+done
