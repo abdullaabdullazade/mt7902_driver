@@ -8,7 +8,7 @@ endif
 
 obj-m += mt7925u_git.o
 
-mt7925_common_git-y := mac.o mcu.o regd.o main.o init.o debugfs.o
+mt7925_common_git-y := mac.o mcu.o regd.o main.o init.o debugfs.o p2p.o
 # compat: the cfg80211 NAN API arrived in kernel 7.2
 ifeq ($(shell [ $(VERSION) -gt 7 -o \( $(VERSION) -eq 7 -a $(PATCHLEVEL) -ge 2 \) ] && echo y),y)
 mt7925_common_git-y += nan.o
