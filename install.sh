@@ -27,6 +27,7 @@ SKIP_CARD_CHECK=false
 NO_REBOOT=false
 CLEAN_FIRMWARE=false
 DO_ROAM_FIX=false
+DO_BOOT_FIX=false
 REPO_URL="https://github.com/abdullaabdullazade/mt7902_driver"
 WIFI_DRIVER_USED=""
 LAST_MODPROBE_ERR=""
@@ -138,6 +139,10 @@ usage() {
                   move to a stronger AP by reconnecting instead of roaming,
                   and reload the driver if the firmware hangs. Builds
                   nothing, does not reboot.
+    --boot-fix    Only the fix for boots that sometimes hang: keep btusb out
+                  of the initramfs, where the Bluetooth firmware is missing
+                  and the failed-firmware reset can oops the kernel (dracut).
+                  Builds nothing, does not reboot.
     -h, --help    Show this message
 
   Examples:
@@ -166,6 +171,7 @@ for arg in "$@"; do
         --upgrade-kernel) DO_KERNEL_UPGRADE=true ;;
         --no-card-check) SKIP_CARD_CHECK=true ;;
         --roam-fix) DO_ROAM_FIX=true ;;
+        --boot-fix) DO_BOOT_FIX=true ;;
         -h|--help)  usage ;;
         *)          echo "Unknown option: $arg"; usage ;;
     esac
@@ -1538,6 +1544,42 @@ install_roam_fix() {
     echo -e "      ${DIM}Remove: sudo ./uninstall.sh --roam-fix${NC}"
 }
 
+# btusb loaded inside the initramfs (via an /etc/modules-load.d entry, which
+# dracut copies in) probes the chip before the root filesystem is mounted, so
+# BT_RAM_CODE_MT7902_1_1_hdr.bin is not there. btmtk then resets the device in
+# a loop, and btusb_mtk_reset() racing udev ends in a NULL dereference in
+# klist_put(); the next driver to unbind a device (i915 removing the boot
+# framebuffer) oopses too and the boot hangs. Seen on Fedora 43, kernel 7.3.
+# Loaded after switch-root by udev the firmware is there and nothing breaks.
+BOOT_FIX_DRACUT_CONF=/etc/dracut.conf.d/mt7902-no-bluetooth.conf
+
+install_boot_fix() {
+    step "Keeping Bluetooth out of the initramfs"
+    if ! command -v dracut &>/dev/null; then
+        ok "No dracut — the initramfs does not load btusb, nothing to do"
+        return 0
+    fi
+    echo 'omit_drivers+=" btusb btmtk btintel btrtl btbcm bluetooth "' > "$BOOT_FIX_DRACUT_CONF"
+    ok "dracut leaves btusb/btmtk out ($BOOT_FIX_DRACUT_CONF)"
+
+    # Hidden, not deleted: rename so the user can see what was there
+    local f
+    for f in /etc/modules-load.d/*.conf; do
+        [ -f "$f" ] || continue
+        grep -qE '^[[:space:]]*(btusb|btmtk)[[:space:]]*$' "$f" || continue
+        # Only files that load nothing but Bluetooth modules
+        grep -vqE '^[[:space:]]*(#.*|btusb|btmtk|bluetooth)?[[:space:]]*$' "$f" && continue
+        mv "$f" "$f.disabled" && ok "Disabled $f (udev loads btusb anyway)"
+    done
+
+    if dracut --force --regenerate-all 2>/dev/null; then
+        ok "initramfs rebuilt for every installed kernel"
+    else
+        warn "dracut failed — run: sudo dracut --force --regenerate-all"
+    fi
+    echo -e "      ${DIM}Remove: sudo ./uninstall.sh --boot-fix${NC}"
+}
+
 # ── main ──────────────────────────────────────────────────────
 detect_distro
 show_banner
@@ -1552,8 +1594,9 @@ if [ "$DO_KERNEL_UPGRADE" = true ]; then
     exit 0
 fi
 
-if [ "$DO_ROAM_FIX" = true ]; then
-    install_roam_fix
+if [ "$DO_ROAM_FIX" = true ] || [ "$DO_BOOT_FIX" = true ]; then
+    [ "$DO_ROAM_FIX" = true ] && install_roam_fix
+    [ "$DO_BOOT_FIX" = true ] && install_boot_fix
     echo ""
     exit 0
 fi
@@ -1586,6 +1629,7 @@ if [ "$DO_WIFI" = true ] && \
             ok "Kernel ${KMAJOR}.${KMINOR} also carries Bluetooth support for this chip"
             rm -f /etc/modprobe.d/mt7902-blacklist.conf 2>/dev/null &&
                 ok "Removed a stale blacklist that would stop btusb/btmtk loading" || true
+            install_boot_fix
             DO_BT=false
         fi
         if [ "$DO_BT" = false ]; then

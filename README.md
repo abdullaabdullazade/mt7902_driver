@@ -43,11 +43,12 @@ Arch and derivatives (Manjaro, EndeavourOS, CachyOS, …) and openSUSE.
 | `--force-custom` | build a driver even on a kernel that supports the card |
 | `--upgrade-kernel` | move to a kernel with built-in support instead (see below) |
 | `--roam-fix` | only the fix for WiFi dying after roaming ([below](#wifi-dies-after-moving-between-access-points)) |
+| `--boot-fix` | only the fix for boots that sometimes hang ([below](#boot-sometimes-hangs-bluetooth-in-the-initramfs)) |
 
 ## Uninstall
 
 ```sh
-sudo ./uninstall.sh            # everything; --wifi / --bt / --roam-fix / --keep-fw / --no-reboot
+sudo ./uninstall.sh            # everything; --wifi / --bt / --roam-fix / --boot-fix / --keep-fw / --no-reboot
 ```
 
 Removes every driver this repository installs (including ones from older
@@ -211,6 +212,40 @@ device before touching anything and, if it carries your internet connection,
 asks first. Unplug the adapter, install, reboot, plug it back in.
 Found and documented by [@systemModellingMaster](https://github.com/abdullaabdullazade/mt7902_driver/issues/9)
 — full write-up in [their repository](https://github.com/systemModellingMaster/mt7902-linux-wifi-fix).
+
+### Boot sometimes hangs (Bluetooth in the initramfs)
+
+Some boots stop at the logo; a hard reset then boots fine. The previous boot's
+log shows two oopses in the first seconds:
+
+```
+$ journalctl -b -1 -k | grep -A8 'BUG:'
+BUG: kernel NULL pointer dereference, address: 0000000000000020
+Workqueue: hci0 hci_cmd_sync_work [bluetooth]
+RIP: 0010:klist_put+0x16/0xb0
+ btusb_mtk_reset+0x1e6/0x220 [btusb]
+...
+BUG: unable to handle page fault ...
+ sysfb_disable+0x64/0x90          <- i915 taking over the screen
+```
+
+`btusb` was loaded inside the initramfs — an `/etc/modules-load.d` file listing
+`btusb`/`btmtk` is enough, dracut copies it in. The root filesystem is not
+mounted yet, so `BT_RAM_CODE_MT7902_1_1_hdr.bin` is missing, `btmtk` resets
+the chip again and again, and one reset races udev and corrupts the driver
+core's device list. Whatever unbinds a device next (here i915) crashes and the
+boot hangs. Loaded later by udev, with the firmware in reach, nothing breaks.
+
+```bash
+sudo ./install.sh --boot-fix     # builds nothing, no reboot
+sudo ./uninstall.sh --boot-fix   # removes it
+```
+
+It tells dracut to leave the Bluetooth modules out
+(`/etc/dracut.conf.d/mt7902-no-bluetooth.conf`), renames modules-load.d files
+that load only `btusb`/`btmtk` to `*.disabled`, and rebuilds the initramfs of
+every kernel. Bluetooth still comes up, a second or two later. A plain install
+on a kernel with built-in support applies it too. Seen on Fedora 43, 7.3.
 
 ### WiFi dies after moving between access points
 
