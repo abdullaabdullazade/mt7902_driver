@@ -127,6 +127,34 @@ kernel's WiFi/Bluetooth base modules. Install the package the message names
 (e.g. `kernel-modules` on Fedora, `linux-modules-extra` on Ubuntu) and run the
 installer again.
 
+**A 5 GHz network is missing (only 2.4 GHz shows up).** Not the driver: Linux
+hides 5 GHz channels your WiFi country does not allow, and Fedora picks that
+country from your **timezone** (`/usr/sbin/setregdomain`). Check:
+
+```sh
+iw reg get | head -3          # which country is in force
+iw list | grep -E '\[(100|149)\]'   # "(disabled)" = those channels are hidden
+```
+
+At my office the network also runs on 5 GHz channel 149, but with the
+timezone `Asia/Baku` Linux used `AZ`, whose entry in wireless-regdb allows only
+channels 36–64. So the laptop never saw it, while Windows (which follows the
+country the access point advertises, here `US`) did. Setting the world domain
+makes Linux behave the same way — passive scan everywhere, then follow the AP:
+
+```sh
+echo COUNTRY=00 | sudo tee /etc/sysconfig/regdomain   # Fedora; survives reboots
+sudo iw reg set 00                                     # now
+```
+
+Remove the file to go back. Whether your country actually allows a channel is
+a legal question this cannot answer for you: wireless-regdb may simply be out
+of date, or the channel may really be off-limits where you are. Once the 5 GHz
+network shows up, you can keep a profile on it with
+`nmcli connection modify <name> 802-11-wireless.band a` — for me that took the
+office link from 13 to 81 Mbit/s and the gateway ping from 33–165 ms to 1–4 ms,
+and Bluetooth stopped getting in the way (next entry).
+
 **WiFi slow or stalling while Bluetooth is on (2.4 GHz).** The MT7902 is one
 chip with one antenna for both WiFi and Bluetooth; the firmware takes turns
 between them. On 5 GHz you will not notice. On a 2.4 GHz-only network, with
@@ -137,7 +165,8 @@ thousands of `tx retries`; pages stalled, and turning Bluetooth off brought the
 speed straight back. This is the hardware sharing its radio, not a driver bug
 (Windows on the same card shares it too, just tuned a little better). What
 helps, best first:
-- use the 5 GHz network if there is one;
+- use the 5 GHz network if there is one — and if you think there should be
+  one but cannot see it, see the entry above;
 - a USB Bluetooth dongle (a few dollars) with the built-in Bluetooth turned
   off: it has its own radio and antenna, so nothing is shared;
 - wired headphones, or Bluetooth on only when needed, on 2.4 GHz networks;
@@ -228,7 +257,7 @@ It does three things:
    interface — instead of roaming. That is a gap of about 7 seconds, where
    Windows roams without one, but only when the signal really is weak. It
    waits 2 minutes before the next move, so it does not bounce between two
-   APs. The thresholds are environment variables in
+   APs, and stays within the band the profile is locked to (`802-11-wireless.band`). The thresholds are environment variables in
    `/etc/systemd/system/mt7902-smart-roam.service`
    (`WEAK`, `WEAK_CHECKS`, `MIN_TARGET`, `BETTER_BY`, `CHECK`, `SCAN_GAP`,
    `SWITCH_GAP`; `DRY_RUN=1` only logs). The first version acted on a single
