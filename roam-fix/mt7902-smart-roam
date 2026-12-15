@@ -2,16 +2,18 @@
 # Windows-like roaming for the MT7902 without wpa_supplicant's in-place
 # reassociation, which is what hangs the firmware (openwrt/mt76#1167).
 # The no-roam hook keeps each connection on its AP; this moves to a clearly
-# stronger AP of the same network when the signal gets weak, through a fresh
+# stronger AP of the same network when the signal stays weak, through a fresh
 # activation (NetworkManager disconnects, resets the interface, connects).
-WEAK=${WEAK:--72}            # dBm: look for a better AP below this
-BETTER_BY=${BETTER_BY:-10}   # dB: the other AP must be this much stronger
-CHECK=${CHECK:-15}           # s between signal checks
-SCAN_GAP=${SCAN_GAP:-60}     # s between scans we trigger
+WEAK=${WEAK:--72}             # dBm: look for a better AP at or below this
+WEAK_CHECKS=${WEAK_CHECKS:-3} # consecutive weak readings before acting
+MIN_TARGET=${MIN_TARGET:--70} # dBm: never move to an AP weaker than this
+BETTER_BY=${BETTER_BY:-10}    # dB: the other AP must be this much stronger
+CHECK=${CHECK:-15}            # s between signal checks
+SCAN_GAP=${SCAN_GAP:-60}      # s between scans we trigger
 SWITCH_GAP=${SWITCH_GAP:-120} # s after a switch before the next one
 DRY_RUN=${DRY_RUN:-0}
 
-last_scan=0; last_switch=0
+last_scan=0; last_switch=0; weak_count=0
 
 wifi_iface() {
     local d
@@ -19,6 +21,16 @@ wifi_iface() {
         d=${d%/wireless}; d=${d##*/}
         iw dev "$d" link 2>/dev/null | grep -q '^Connected to' && { echo "$d"; return; }
     done
+}
+
+# Averaged signal of the current AP. A single "signal:" reading can be a
+# glitch (-100 dBm while the link is fine), so prefer the driver's average and
+# drop values no working link has.
+current_signal() {
+    local s
+    s=$(iw dev "$1" station dump 2>/dev/null | awk '/signal avg:/{ print $3; exit }')
+    [ -n "$s" ] || s=$(iw dev "$1" link 2>/dev/null | awk '/signal:/{ print $2; exit }')
+    [ -n "$s" ] && (( s > -95 && s < 0 )) && echo "$s"
 }
 
 # strongest other BSS of the same SSID from the scan cache: "<bssid> <dBm>"
@@ -32,15 +44,22 @@ best_other_bss() {
         END { if (best != "") print best, bestsig }'
 }
 
+# NetworkManager only connects to an AP it has in its own list
+nm_sees() {
+    nmcli -t -f BSSID device wifi list ifname "$1" --rescan no 2>/dev/null |
+        tr -d '\\' | grep -qix "$2"
+}
+
 while sleep "$CHECK"; do
     iface=$(wifi_iface) || true
-    [ -n "$iface" ] || continue
+    [ -n "$iface" ] || { weak_count=0; continue; }
     link=$(iw dev "$iface" link)
     cur=$(awk '/^Connected to/{print $3}' <<<"$link")
-    sig=$(awk '/signal:/{print $2}' <<<"$link")
     ssid=$(sed -n 's/^\tSSID: //p' <<<"$link")
+    sig=$(current_signal "$iface")
     [ -n "$sig" ] && [ -n "$ssid" ] || continue
-    (( sig <= WEAK )) || continue
+    if (( sig > WEAK )); then weak_count=0; continue; fi
+    (( ++weak_count >= WEAK_CHECKS )) || continue
 
     now=$(date +%s)
     (( now - last_switch >= SWITCH_GAP )) || continue
@@ -52,13 +71,20 @@ while sleep "$CHECK"; do
 
     read -r best best_sig <<<"$(best_other_bss "$iface" "$ssid" "$cur")"
     [ -n "$best" ] || continue
-    (( best_sig - sig >= BETTER_BY )) || continue
+    (( best_sig >= MIN_TARGET && best_sig - sig >= BETTER_BY )) || continue
+    nm_sees "$iface" "$best" || continue
 
     uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface")
     [ -n "$uuid" ] || continue
     logger -t mt7902-smart-roam "$ssid: $cur at ${sig} dBm, moving to $best at ${best_sig} dBm"
-    [ "$DRY_RUN" = 1 ] && { last_switch=$now; continue; }
-    nmcli connection up uuid "$uuid" ifname "$iface" ap "$best" >/dev/null 2>&1 ||
+    last_switch=$now; weak_count=0
+    [ "$DRY_RUN" = 1 ] && continue
+    if ! nmcli connection up uuid "$uuid" ifname "$iface" ap "$best" >/dev/null 2>&1; then
         logger -t mt7902-smart-roam "switch to $best failed, NetworkManager will reconnect"
+        continue
+    fi
+    now_bss=$(iw dev "$iface" link | awk '/^Connected to/{print $3}')
+    [ "$now_bss" = "$best" ] ||
+        logger -t mt7902-smart-roam "NetworkManager joined ${now_bss:-nothing} instead of $best"
     last_switch=$(date +%s)
 done
