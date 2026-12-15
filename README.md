@@ -87,11 +87,18 @@ WiFi = scan on 2.4 and 5 GHz, connect on 5 GHz, ping. Bluetooth = controller up
 with firmware 20250826. Every run also covered unloading and reloading the
 driver and an uninstall that left the system as it was.
 
+Reported by users on their own machines:
+
+| Who | Machine | Distribution / kernel | Result |
+|---|---|---|---|
+| [@ljubogdan](https://github.com/abdullaabdullazade/mt7902_driver/issues/10) | ASUS Vivobook Go E1504FA (AzureWave `1a3b:5520`) | Zorin OS 18.1, 7.0 | `mt7902e` and `--mt76` both work, WiFi + Bluetooth; `--mt76` ~140 Mbit/s on 5 GHz (VHT 80); short s2idle suspend resumes fine |
+| [@systemModellingMaster](https://github.com/abdullaabdullazade/mt7902_driver/issues/9) | ASUS TUF B650M-E WIFI desktop (`1a3b:6040`) | Ubuntu 24.04, 6.11 | `mt7902e` works once another mt76 USB adapter is unplugged ([below](#another-mediatek-device-is-already-using-mt76)) |
+| me | ASUS Vivobook X1605VA | Fedora 43, 7.3 | built-in driver; needed [`--roam-fix`](#wifi-dies-after-moving-between-access-points) at work |
+
 Earlier users also reported WMDM-257AX and AW-XB552NF cards working, and Arch
 on 6.18.9.
 
-Not tested yet: suspend/resume, Secure Boot enrollment, other laptops — reports
-welcome.
+Not tested yet: long suspend/resume, Secure Boot enrollment — reports welcome.
 
 <details>
 <summary>Compared with the previous version of this installer</summary>
@@ -120,6 +127,11 @@ kernel's WiFi/Bluetooth base modules. Install the package the message names
 (e.g. `kernel-modules` on Fedora, `linux-modules-extra` on Ubuntu) and run the
 installer again.
 
+**Stuck at 54 Mbit/s.** Check `iw dev <iface> link` first: `20 MHz (no HT)`
+means the access point itself runs in legacy 802.11a/g mode, and no driver can
+do better on it. Another SSID on the same router may negotiate VHT 80 MHz right
+away (thanks [@ljubogdan](https://github.com/abdullaabdullazade/mt7902_driver/issues/10)).
+
 **WiFi dead after a crash.** The card can lock up until it loses power. Shut
 down, unplug the charger, hold the power button for 40 seconds, then boot.
 
@@ -141,6 +153,18 @@ sudo modprobe mt7902 mcu_bypass=1                      # force load an unrespons
 ```
 
 </details>
+
+### Another MediaTek device is already using mt76
+
+Every driver here is built on `mt76`, so installing needs the stock `mt76`
+modules unloaded. A second MediaTek device — for example the Xbox Wireless
+Adapter (`045e:02fe`, driver `mt76x2u`) — keeps them in use: they cannot be
+unloaded, the new driver clashes with their symbols, and if that adapter is
+your only connection it is the one that drops. The installer now lists such a
+device before touching anything and, if it carries your internet connection,
+asks first. Unplug the adapter, install, reboot, plug it back in.
+Found and documented by [@systemModellingMaster](https://github.com/abdullaabdullazade/mt7902_driver/issues/9)
+— full write-up in [their repository](https://github.com/systemModellingMaster/mt7902-linux-wifi-fix).
 
 ### WiFi dies after moving between access points
 
@@ -181,15 +205,18 @@ It does three things:
    hangs the firmware, so it never happens.
 2. **Moving to a stronger AP the safe way.** Staying on one AP has its own
    problem: walk to another room and the signal gets weak. So a small service
-   checks the signal every 15 seconds, and when it drops to -72 dBm or below
-   and the same network has an AP at least 10 dB stronger, it reconnects to
-   that AP — a fresh connection, during which NetworkManager also resets the
+   checks the averaged signal every 15 seconds, and when it stays at -72 dBm
+   or below for three checks in a row and the same network has an AP at least
+   10 dB stronger (and no weaker than -70 dBm), it reconnects to that AP — a fresh connection, during which NetworkManager also resets the
    interface — instead of roaming. That is a gap of about 7 seconds, where
    Windows roams without one, but only when the signal really is weak. It
    waits 2 minutes before the next move, so it does not bounce between two
    APs. The thresholds are environment variables in
    `/etc/systemd/system/mt7902-smart-roam.service`
-   (`WEAK`, `BETTER_BY`, `CHECK`, `SCAN_GAP`, `SWITCH_GAP`; `DRY_RUN=1` only logs).
+   (`WEAK`, `WEAK_CHECKS`, `MIN_TARGET`, `BETTER_BY`, `CHECK`, `SCAN_GAP`,
+   `SWITCH_GAP`; `DRY_RUN=1` only logs). The first version acted on a single
+   bogus `-100 dBm` reading and moved me to a weaker AP for a 13-second gap;
+   that is why it now averages, waits for three readings and has a floor.
 3. **Recovering if it hangs anyway.** A watchdog reloads the driver after 3
    timeouts in 90 seconds — WiFi is back in about 20 seconds instead of a reboot.
 
@@ -197,9 +224,8 @@ Works with every driver here and the kernel's own; it needs NetworkManager
 with wpa_supplicant (not `iwd`). If 2.4 GHz still fails, try with Bluetooth
 off: on 2.4 GHz the two share the radio.
 
-The reconnect itself is tested on my laptop (7 s, then pinned to the new AP)
-and the AP choice against a sample scan; the full automatic move has not yet
-run at a site with several APs. Reports welcome.
+First full day at my office (two 2.4 GHz APs, 2026-12-15): no firmware hang
+and no auth timeouts; a reconnect takes about 7 s. Reports from other multi-AP sites welcome.
 
 ## Moving to a kernel with built-in support
 
