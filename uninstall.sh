@@ -6,7 +6,7 @@
 # blacklists and services. The distribution's own modules and firmware are
 # never touched — only files no package owns.
 #
-# Usage: sudo ./uninstall.sh [--all|--wifi|--bt|--roam-fix] [--keep-fw] [--no-reboot]
+# Usage: sudo ./uninstall.sh [--all|--wifi|--bt|--roam-fix|--boot-fix] [--keep-fw] [--no-reboot]
 #
 
 set -e
@@ -28,6 +28,7 @@ RM_BT=false
 KEEP_FW=false
 NO_REBOOT=false
 RM_ROAM_FIX=false
+RM_BOOT_FIX=false
 
 show_banner() {
     echo ""
@@ -57,14 +58,15 @@ for arg in "$@"; do
         --keep-fw)   KEEP_FW=true ;;
         --no-reboot) NO_REBOOT=true ;;
         --roam-fix)  RM_ROAM_FIX=true ;;
+        --boot-fix)  RM_BOOT_FIX=true ;;
         -h|--help)   show_banner
-                     echo "  Usage: sudo $0 [--all|--wifi|--bt|--roam-fix] [--keep-fw] [--no-reboot]"
+                     echo "  Usage: sudo $0 [--all|--wifi|--bt|--roam-fix|--boot-fix] [--keep-fw] [--no-reboot]"
                      echo ""; exit 0 ;;
         *)           echo "Unknown option: $arg"; exit 1 ;;
     esac
 done
 # Only flags that do not pick a component were given: remove everything
-if [ "$RM_WIFI" = false ] && [ "$RM_BT" = false ] && [ "$RM_ROAM_FIX" = false ]; then
+if [ "$RM_WIFI" = false ] && [ "$RM_BT" = false ] && [ "$RM_ROAM_FIX" = false ] && [ "$RM_BOOT_FIX" = false ]; then
     RM_WIFI=true; RM_BT=true
 fi
 
@@ -87,13 +89,23 @@ remove_roam_fix() {
     ok "No-roam hook, smart roaming and watchdog removed"
 }
 
+# Disabled modules-load.d files stay disabled: udev loads btusb on its own
+remove_boot_fix() {
+    [ -f /etc/dracut.conf.d/mt7902-no-bluetooth.conf ] || return 0
+    step "Removing the boot fix"
+    rm -f /etc/dracut.conf.d/mt7902-no-bluetooth.conf
+    dracut --force --regenerate-all 2>/dev/null || true
+    ok "dracut may put btusb back into the initramfs"
+}
+
 show_banner
 echo -e "${DIM}────────────────────────────────────────────────────────${NC}"
 echo ""
 
-# Only the roaming fix: no driver changes, so nothing else to do and no reboot
+# Only the roaming/boot fix: no driver changes, so nothing else to do and no reboot
 if [ "$RM_WIFI" = false ] && [ "$RM_BT" = false ]; then
-    remove_roam_fix
+    [ "$RM_ROAM_FIX" = true ] && remove_roam_fix
+    [ "$RM_BOOT_FIX" = true ] && remove_boot_fix
     echo ""
     exit 0
 fi
@@ -132,6 +144,7 @@ if [ "$RM_BT" = true ]; then
     step "Removing the Bluetooth backport"
     remove_bt_backport
     rm -f /etc/modprobe.d/mt7902-blacklist.conf
+    remove_boot_fix
     depmod -a
     modprobe btusb 2>/dev/null || true
     ok "Distribution's btusb/btmtk are back ($(modinfo -n btusb 2>/dev/null || echo 'not present'))"
