@@ -127,6 +127,23 @@ kernel's WiFi/Bluetooth base modules. Install the package the message names
 (e.g. `kernel-modules` on Fedora, `linux-modules-extra` on Ubuntu) and run the
 installer again.
 
+**WiFi slow or stalling while Bluetooth is on (2.4 GHz).** The MT7902 is one
+chip with one antenna for both WiFi and Bluetooth; the firmware takes turns
+between them. On 5 GHz you will not notice. On a 2.4 GHz-only network, with
+Bluetooth audio playing, WiFi gets what is left. It happened to me at work:
+office network on 2.4 GHz only, a crowded channel, headphones streaming — `iw
+dev <iface> station dump` showed `tx bitrate: 13.0 MBit/s MCS 1` and tens of
+thousands of `tx retries`; pages stalled, and turning Bluetooth off brought the
+speed straight back. This is the hardware sharing its radio, not a driver bug
+(Windows on the same card shares it too, just tuned a little better). What
+helps, best first:
+- use the 5 GHz network if there is one;
+- a USB Bluetooth dongle (a few dollars) with the built-in Bluetooth turned
+  off: it has its own radio and antenna, so nothing is shared;
+- wired headphones, or Bluetooth on only when needed, on 2.4 GHz networks;
+- a VPN on top makes it worse: every packet takes a longer trip over the same
+  starved link.
+
 **Stuck at 54 Mbit/s.** Check `iw dev <iface> link` first: `20 MHz (no HT)`
 means the access point itself runs in legacy 802.11a/g mode, and no driver can
 do better on it. Another SSID on the same router may negotiate VHT 80 MHz right
@@ -222,7 +239,8 @@ It does three things:
 
 Works with every driver here and the kernel's own; it needs NetworkManager
 with wpa_supplicant (not `iwd`). If 2.4 GHz still fails, try with Bluetooth
-off: on 2.4 GHz the two share the radio.
+off: on 2.4 GHz the two share the radio (see
+[above](#troubleshooting), "WiFi slow or stalling while Bluetooth is on").
 
 First full day at my office (two 2.4 GHz APs, 2026-12-15): no firmware hang
 and no auth timeouts; a reconnect takes about 7 s. Reports from other multi-AP sites welcome.
