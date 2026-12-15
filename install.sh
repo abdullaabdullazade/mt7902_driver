@@ -1440,6 +1440,54 @@ install_bt() {
     fi
 }
 
+# ── other mt76 devices ────────────────────────────────────────
+# Every driver here is built on mt76, and loading one needs the stock mt76
+# modules out of the way. Another mt76 device (a USB adapter such as the Xbox
+# Wireless Adapter on mt76x2u, see issue #9) keeps them in use: unloading
+# fails, the new driver hits duplicate mt76 symbols, and if that adapter was
+# the only network connection it can drop. Say so before touching anything.
+other_mt76_users() {
+    local users
+    users=$(lsmod | awk '$1 == "mt76" { print $4 }' | tr ',' '\n')
+    printf '%s\n' "$users" |
+        grep -vxE 'mt7921e|mt7921_common|mt792x_lib|mt76_connac_lib|mt7902e|mt7921e_git|mt792x_lib_git|mt76_connac_lib_git|' || true
+}
+
+check_other_mt76_devices() {
+    local others n dev mod route_dev="" carries=false
+    others=$(other_mt76_users)
+    [ -n "$others" ] || return 0
+
+    route_dev=$(ip route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+    echo ""
+    warn "Another MediaTek mt76 device is using the mt76 modules: $(echo "$others" | tr '\n' ' ')"
+    for n in /sys/class/net/*; do
+        dev="${n##*/}"
+        [ -e "$n/device/driver/module" ] || continue
+        mod=$(basename "$(readlink -f "$n/device/driver/module")")
+        echo "$others" | grep -qx "$mod" || continue
+        if [ "$dev" = "$route_dev" ]; then
+            carries=true
+            echo -e "        ${BOLD}${dev}${NC} (${mod}) — ${YELLOW}this is your current internet connection${NC}"
+        else
+            echo -e "        ${dev} (${mod})"
+        fi
+    done
+    echo -e "      ${DIM}Installing needs the mt76 modules unloaded, which that device blocks.${NC}"
+    echo -e "      ${DIM}Unplug it (or disable it) first; plug it back in after the reboot.${NC}"
+
+    [ "$carries" = true ] || return 0
+    if ( exec 3< /dev/tty ) 2>/dev/null; then
+        local reply=""
+        printf "  Continue anyway and possibly lose this connection? [y/%bN%b] " "${BOLD}" "${NC}"
+        read -r reply < /dev/tty || reply=""
+        case "$reply" in
+            y|Y|yes|YES) echo "" ;;
+            *) echo ""; echo -e "  ${DIM}Nothing changed. Unplug the adapter and run the installer again.${NC}"; echo ""; exit 0 ;;
+        esac
+    fi
+}
+
 # ── roaming fix ───────────────────────────────────────────────
 # After a roam the MT7902 firmware can stop transmitting: every auth times
 # out, on every AP, and only a module reload brings it back
@@ -1556,6 +1604,7 @@ fi
 
 if [ "$DO_WIFI" = true ]; then
     announce_kernel_situation
+    check_other_mt76_devices
 fi
 
 install_deps
