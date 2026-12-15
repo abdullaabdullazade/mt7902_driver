@@ -33,12 +33,17 @@ current_signal() {
     [ -n "$s" ] && (( s > -95 && s < 0 )) && echo "$s"
 }
 
-# strongest other BSS of the same SSID from the scan cache: "<bssid> <dBm>"
+# strongest other BSS of the same SSID from the scan cache: "<bssid> <dBm>".
+# $4 is the profile's band (a = 5 GHz, bg = 2.4 GHz, empty = any): an AP in
+# the other band would only make NetworkManager fail the activation.
 best_other_bss() {
-    iw dev "$1" scan dump 2>/dev/null | awk -v ssid="$2" -v cur="$3" '
-        /^BSS /    { bss = substr($2, 1, 17); sig = ""; next }
+    iw dev "$1" scan dump 2>/dev/null | awk -v ssid="$2" -v cur="$3" -v band="$4" '
+        /^BSS /    { bss = substr($2, 1, 17); sig = ""; freq = 0; next }
+        /\tfreq:/  { freq = int($2); next }
         /\tsignal:/ { sig = int($2); next }
         /\tSSID: / { s = substr($0, index($0, "SSID: ") + 6)
+                     if (band == "a" && freq < 4900) next
+                     if (band == "bg" && freq > 2500) next
                      if (s == ssid && bss != cur && sig != "" && (best == "" || sig > bestsig)) {
                          best = bss; bestsig = sig } }
         END { if (best != "") print best, bestsig }'
@@ -69,13 +74,15 @@ while sleep "$CHECK"; do
         sleep 5
     fi
 
-    read -r best best_sig <<<"$(best_other_bss "$iface" "$ssid" "$cur")"
+    uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface")
+    [ -n "$uuid" ] || continue
+    band=$(nmcli -g 802-11-wireless.band connection show uuid "$uuid" 2>/dev/null)
+
+    read -r best best_sig <<<"$(best_other_bss "$iface" "$ssid" "$cur" "$band")"
     [ -n "$best" ] || continue
     (( best_sig >= MIN_TARGET && best_sig - sig >= BETTER_BY )) || continue
     nm_sees "$iface" "$best" || continue
 
-    uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface")
-    [ -n "$uuid" ] || continue
     logger -t mt7902-smart-roam "$ssid: $cur at ${sig} dBm, moving to $best at ${best_sig} dBm"
     last_switch=$now; weak_count=0
     [ "$DRY_RUN" = 1 ] && continue
