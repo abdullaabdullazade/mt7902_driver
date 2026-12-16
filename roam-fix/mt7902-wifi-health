@@ -31,6 +31,12 @@ check_regdomain() {
         [ -e "$rule" ] || continue
         grep -qE "iw reg set [A-Z0-9]{2}" "$rule" || continue
         grep -qE "iw reg set $want\b" "$rule" && continue
+        # Only single-purpose rules: if the file does anything else, renaming
+        # it would switch that off too; just report it.
+        if grep -vE '^[[:space:]]*(#|$)' "$rule" | grep -qvE 'iw reg set'; then
+            log "$rule forces another country than $want ($REGDOMAIN_FILE) but also does other things; left alone, edit it by hand"
+            continue
+        fi
         mv "$rule" "$rule.disabled-by-mt7902" &&
             log "$rule forced another country than $want ($REGDOMAIN_FILE); renamed to $rule.disabled-by-mt7902, takes effect at next boot"
     done
