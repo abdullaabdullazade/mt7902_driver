@@ -1610,6 +1610,13 @@ if [ "$DO_KERNEL_UPGRADE" = true ]; then
 fi
 
 if [ "$DO_ROAM_FIX" = true ] || [ "$DO_BOOT_FIX" = true ]; then
+    # Everything in roam-fix/ assumes an MT7902; on another card it would only
+    # change behaviour that is not broken.
+    if [ "$DO_ROAM_FIX" = true ] && [ "$SKIP_CARD_CHECK" = false ] && ! mt7902_present; then
+        echo -e "  ${YELLOW}No MT7902 (14c3:7902) found — skipping the roaming fix.${NC}"
+        echo -e "  ${DIM}To install it anyway: sudo ./install.sh --roam-fix --no-card-check${NC}"
+        DO_ROAM_FIX=false
+    fi
     [ "$DO_ROAM_FIX" = true ] && install_roam_fix
     [ "$DO_BOOT_FIX" = true ] && install_boot_fix
     echo ""
