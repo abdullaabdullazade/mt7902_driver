@@ -1,0 +1,77 @@
+#!/bin/bash
+# Pick the WiFi band for the current network: 2.4 GHz, 5 GHz or automatic.
+#   mt7902-band            menu
+#   mt7902-band 24|5|auto  directly
+#   mt7902-band status     show only
+# It sets the connection profile's band (802-11-wireless.band) and reconnects.
+# Auto clears the lock; with --roam-fix installed the smart roaming service
+# then moves to 5 GHz when it is usable, and leaves a locked profile alone.
+set -u
+
+iface=$(nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null |
+        awk -F: '$2 == "wifi" && $3 == "connected" { print $1; exit }')
+if [ -z "$iface" ]; then
+    echo "Not connected to any WiFi network." >&2
+    exit 1
+fi
+uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface")
+ssid=$(nmcli -g 802-11-wireless.ssid connection show uuid "$uuid")
+
+status() {
+    local band freq sig mode
+    band=$(nmcli -g 802-11-wireless.band connection show uuid "$uuid")
+    freq=$(iw dev "$iface" link | awk '/freq:/{ print int($2); exit }')
+    sig=$(iw dev "$iface" link | awk '/signal:/{ print $2; exit }')
+    case "$band" in a) mode="5 GHz (locked)" ;; bg) mode="2.4 GHz (locked)" ;; *) mode="Auto" ;; esac
+    if [ -n "$freq" ] && (( freq > 4900 )); then freq="5 GHz ($freq MHz)"; else freq="2.4 GHz (${freq:-?} MHz)"; fi
+    echo "Network: $ssid   Now on: $freq, ${sig:-?} dBm   Mode: $mode"
+}
+
+# strongest signal (dBm) of this SSID in one band, from a fresh scan
+band_signal() {
+    nmcli -t -f SSID,FREQ,SIGNAL device wifi list ifname "$iface" --rescan auto 2>/dev/null |
+        awk -F: -v s="$ssid" -v b="$1" '
+            $1 == s { f = $2 + 0; if ((b == "a" && f > 4900) || (b == "bg" && f < 2500)) print $3 }' |
+        sort -n | tail -1
+}
+
+apply() {
+    local band=$1 label=$2 q
+    if [ -n "$band" ]; then
+        q=$(band_signal "$band")
+        if [ -z "$q" ]; then
+            echo "$ssid is not visible on $label here. Nothing changed."
+            [ "$band" = a ] && echo "(Missing 5 GHz can be the regulatory domain: see the README.)"
+            return 1
+        fi
+        echo "$ssid on $label: signal ${q}%"
+    fi
+    nmcli connection modify uuid "$uuid" 802-11-wireless.band "$band" || return 1
+    echo "Reconnecting ($label)..."
+    # One retry: the smart roaming service or NetworkManager may be mid-reconnect
+    nmcli connection up uuid "$uuid" ifname "$iface" >/dev/null 2>&1 ||
+        { sleep 5; nmcli connection up uuid "$uuid" ifname "$iface" >/dev/null; } || {
+        echo "Could not connect on $label; switching back to Auto."
+        nmcli connection modify uuid "$uuid" 802-11-wireless.band ""
+        nmcli connection up uuid "$uuid" ifname "$iface" >/dev/null
+        return 1
+    }
+    status
+}
+
+choice=${1:-}
+if [ -z "$choice" ]; then
+    status
+    echo
+    echo "  1) 2.4 GHz   (works further away, shares the radio with Bluetooth)"
+    echo "  2) 5 GHz     (faster, no Bluetooth interference, shorter range)"
+    echo "  3) Auto      (5 GHz when usable, otherwise 2.4 GHz)"
+    read -rp "Choose [1-3]: " choice
+fi
+case "$choice" in
+    1|24|2.4|bg) apply bg "2.4 GHz" ;;
+    2|5|a)       apply a "5 GHz" ;;
+    3|auto)      apply "" "Auto" ;;
+    status|s)    status ;;
+    *) echo "Usage: mt7902-band [24|5|auto|status]" >&2; exit 2 ;;
+esac

@@ -15,6 +15,8 @@ PREFER_5GHZ=${PREFER_5GHZ:-1}  # on 2.4 GHz, move to the same network's 5 GHz AP
 PREFER_5GHZ_MIN=${PREFER_5GHZ_MIN:--72} # dBm: ...if it is at least this strong
 SCAN_GAP_5GHZ=${SCAN_GAP_5GHZ:-120}     # s between scans looking for it
 LEAVE_5GHZ_BELOW=${LEAVE_5GHZ_BELOW:--78} # dBm: only then fall back from 5 to 2.4 GHz
+BT_PREFER_5GHZ_MIN=${BT_PREFER_5GHZ_MIN:--76} # dBm: 5 GHz floor while Bluetooth audio is connected
+STABLE_CHECKS=${STABLE_CHECKS:-2} # checks on the same AP, fully connected, before any move
 FLAP_WINDOW=${FLAP_WINDOW:-900}  # s: moving back to the AP just left within this...
 FLAP_PAUSE=${FLAP_PAUSE:-1800}   # s: ...is flapping; stop moving for this long
 DRY_RUN=${DRY_RUN:-0}
@@ -73,7 +75,14 @@ move_to() {
         logger -t mt7902-smart-roam "NetworkManager joined ${now_bss:-nothing} instead of $target"
 }
 
-last_scan_5g=0; last_from=""; paused_until=0
+last_scan_5g=0; last_from=""; paused_until=0; seen_bss=""; seen_count=0
+
+# A Bluetooth device connected (headphones, typically): on 2.4 GHz it takes
+# airtime from WiFi on the shared radio, so 5 GHz is worth more then.
+bt_connected() {
+    command -v bluetoothctl >/dev/null || return 1
+    [ -n "$(timeout 3 bluetoothctl devices Connected 2>/dev/null)" ]
+}
 
 # Moving back to the AP we just left, soon after, means two rules or two APs
 # are fighting; every move is a few seconds without network. Refuse and pause.
@@ -99,6 +108,12 @@ while sleep "$CHECK"; do
     [ -n "$sig" ] && [ -n "$ssid" ] && [ -n "$freq" ] || continue
     now=$(date +%s)
 
+    # Leave a fresh connection alone: right after a (re)connect NetworkManager
+    # may still be finishing it, and a move then fails or fights a manual switch.
+    if [ "$cur" = "$seen_bss" ]; then (( seen_count++ )); else seen_bss=$cur; seen_count=1; fi
+    [ "$(nmcli -g GENERAL.STATE device show "$iface" 2>/dev/null | cut -d' ' -f1)" = 100 ] || continue
+    (( seen_count >= STABLE_CHECKS )) || continue
+
     # On 2.4 GHz WiFi shares the radio with Bluetooth and the channels are
     # crowded; the same network on 5 GHz is better even at a lower signal.
     if [ "$PREFER_5GHZ" = 1 ] && (( freq < 3000 )) && (( now - last_switch >= SWITCH_GAP )); then
@@ -111,9 +126,11 @@ while sleep "$CHECK"; do
                 sleep 5
             fi
             read -r b5 s5 <<<"$(best_other_bss "$iface" "$ssid" "$cur" a)"
-            if [ -n "$b5" ] && (( s5 >= PREFER_5GHZ_MIN )) && nm_sees "$iface" "$b5" &&
+            floor=$PREFER_5GHZ_MIN
+            bt_connected && floor=$BT_PREFER_5GHZ_MIN
+            if [ -n "$b5" ] && (( s5 >= floor )) && nm_sees "$iface" "$b5" &&
                ! flapping "$b5" "$now"; then
-                logger -t mt7902-smart-roam "$ssid: on 2.4 GHz ($cur, ${sig} dBm), moving to 5 GHz $b5 at ${s5} dBm"
+                logger -t mt7902-smart-roam "$ssid: on 2.4 GHz ($cur, ${sig} dBm), moving to 5 GHz $b5 at ${s5} dBm$( (( floor != PREFER_5GHZ_MIN )) && echo " (Bluetooth connected)")"
                 last_from=$cur; last_switch=$now; weak_count=0
                 [ "$DRY_RUN" = 1 ] || { move_to "$iface" "$uuid" "$b5"; last_switch=$(date +%s); }
                 continue

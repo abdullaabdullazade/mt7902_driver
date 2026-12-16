@@ -88,6 +88,7 @@ remove_roam_fix() {
           /etc/systemd/system/mt7902-wifi-health.service \
           /etc/systemd/system/mt7902-wifi-health.timer \
           /usr/local/sbin/mt7902-wifi-health \
+          /usr/local/bin/mt7902-band \
           /etc/NetworkManager/dispatcher.d/90-mt7902-no-roam
     command -v systemctl &>/dev/null && systemctl daemon-reload 2>/dev/null || true
     ok "No-roam hook, smart roaming, self-check and watchdog removed"
