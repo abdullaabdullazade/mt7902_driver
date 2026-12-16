@@ -1,0 +1,7 @@
+[Unit]
+Description=Repair WiFi settings that undo the MT7902 roaming fix
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mt7902-wifi-health

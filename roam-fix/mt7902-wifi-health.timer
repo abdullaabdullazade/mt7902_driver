@@ -1,0 +1,9 @@
+[Unit]
+Description=Check MT7902 WiFi settings every 2 minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=2min
+
+[Install]
+WantedBy=timers.target

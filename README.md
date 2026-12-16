@@ -285,7 +285,7 @@ journalctl -t mt7902-no-roam -t mt7902-smart-roam -t mt7902-wifi-watchdog   # wh
 sudo ./uninstall.sh --roam-fix   # removes it
 ```
 
-It does three things:
+It does four things:
 
 1. **No roaming in place.** A NetworkManager hook keeps the connection on the
    access point it joined and turns off background scanning. The roam is what
@@ -312,6 +312,22 @@ It does three things:
    that is why it now averages, waits for three readings and has a floor.
 3. **Recovering if it hangs anyway.** A watchdog reloads the driver after 3
    timeouts in 90 seconds — WiFi is back in about 20 seconds instead of a reboot.
+4. **Undoing what undoes the fix.** A self-check every 2 minutes repairs two
+   things that silently broke it on my laptop. NetworkManager had made a
+   second profile for the office network (`<name> 1`) after the original,
+   locked to 5 GHz, could not connect — so the laptop sat on 2.4 GHz and
+   Bluetooth headphones knocked WiFi out again. The check turns autoconnect
+   off on such duplicates (nothing is deleted) and drops the band lock on the
+   original, since 5 GHz is now preferred anyway. And a udev rule forcing a
+   country (`iw reg set XX`) undid the world domain from
+   [the 5 GHz entry](#troubleshooting) at every boot; if
+   `/etc/sysconfig/regdomain` sets a `COUNTRY`, such a rule is renamed to
+   `*.disabled-by-mt7902`, effective at the next boot. It never changes the
+   regulatory domain of a running system: while testing, switching the
+   country back and forth left the kernel with 5 GHz disabled until the WiFi
+   modules were reloaded. It stays silent unless it fixes something
+   (`journalctl -t mt7902-wifi-health`); `FIX_DUPLICATES=0` turns the profile
+   part off.
 
 Works with every driver here and the kernel's own; it needs NetworkManager
 with wpa_supplicant (not `iwd`). If 2.4 GHz still fails, try with Bluetooth

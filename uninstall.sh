@@ -79,14 +79,18 @@ remove_roam_fix() {
     if command -v systemctl &>/dev/null; then
         systemctl disable --now mt7902-wifi-watchdog.service >/dev/null 2>&1 || true
         systemctl disable --now mt7902-smart-roam.service >/dev/null 2>&1 || true
+        systemctl disable --now mt7902-wifi-health.timer >/dev/null 2>&1 || true
     fi
     rm -f /etc/systemd/system/mt7902-wifi-watchdog.service \
           /usr/local/sbin/mt7902-wifi-watchdog \
           /etc/systemd/system/mt7902-smart-roam.service \
           /usr/local/sbin/mt7902-smart-roam \
+          /etc/systemd/system/mt7902-wifi-health.service \
+          /etc/systemd/system/mt7902-wifi-health.timer \
+          /usr/local/sbin/mt7902-wifi-health \
           /etc/NetworkManager/dispatcher.d/90-mt7902-no-roam
     command -v systemctl &>/dev/null && systemctl daemon-reload 2>/dev/null || true
-    ok "No-roam hook, smart roaming and watchdog removed"
+    ok "No-roam hook, smart roaming, self-check and watchdog removed"
 }
 
 # Disabled modules-load.d files stay disabled: udev loads btusb on its own
