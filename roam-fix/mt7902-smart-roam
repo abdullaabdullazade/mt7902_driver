@@ -11,6 +11,9 @@ BETTER_BY=${BETTER_BY:-10}    # dB: the other AP must be this much stronger
 CHECK=${CHECK:-15}            # s between signal checks
 SCAN_GAP=${SCAN_GAP:-60}      # s between scans we trigger
 SWITCH_GAP=${SWITCH_GAP:-120} # s after a switch before the next one
+PREFER_5GHZ=${PREFER_5GHZ:-1}  # on 2.4 GHz, move to the same network's 5 GHz AP
+PREFER_5GHZ_MIN=${PREFER_5GHZ_MIN:--72} # dBm: ...if it is at least this strong
+SCAN_GAP_5GHZ=${SCAN_GAP_5GHZ:-120}     # s between scans looking for it
 DRY_RUN=${DRY_RUN:-0}
 
 last_scan=0; last_switch=0; weak_count=0
@@ -55,18 +58,55 @@ nm_sees() {
         tr -d '\\' | grep -qix "$2"
 }
 
+# fresh activation of the profile on one AP; logs if NetworkManager picks another
+move_to() {
+    local iface=$1 uuid=$2 target=$3 now_bss
+    if ! nmcli connection up uuid "$uuid" ifname "$iface" ap "$target" >/dev/null 2>&1; then
+        logger -t mt7902-smart-roam "switch to $target failed, NetworkManager will reconnect"
+        return 1
+    fi
+    now_bss=$(iw dev "$iface" link | awk '/^Connected to/{print $3}')
+    [ "$now_bss" = "$target" ] ||
+        logger -t mt7902-smart-roam "NetworkManager joined ${now_bss:-nothing} instead of $target"
+}
+
+last_scan_5g=0
+
 while sleep "$CHECK"; do
     iface=$(wifi_iface) || true
     [ -n "$iface" ] || { weak_count=0; continue; }
     link=$(iw dev "$iface" link)
     cur=$(awk '/^Connected to/{print $3}' <<<"$link")
     ssid=$(sed -n 's/^\tSSID: //p' <<<"$link")
+    freq=$(awk '/freq:/{print int($2); exit}' <<<"$link")
     sig=$(current_signal "$iface")
-    [ -n "$sig" ] && [ -n "$ssid" ] || continue
+    [ -n "$sig" ] && [ -n "$ssid" ] && [ -n "$freq" ] || continue
+    now=$(date +%s)
+
+    # On 2.4 GHz WiFi shares the radio with Bluetooth and the channels are
+    # crowded; the same network on 5 GHz is better even at a lower signal.
+    if [ "$PREFER_5GHZ" = 1 ] && (( freq < 3000 )) && (( now - last_switch >= SWITCH_GAP )); then
+        uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface")
+        band=$(nmcli -g 802-11-wireless.band connection show uuid "$uuid" 2>/dev/null)
+        if [ -n "$uuid" ] && [ "$band" != "bg" ]; then
+            if (( now - last_scan_5g >= SCAN_GAP_5GHZ )); then
+                nmcli device wifi rescan ifname "$iface" 2>/dev/null
+                last_scan_5g=$now; last_scan=$now
+                sleep 5
+            fi
+            read -r b5 s5 <<<"$(best_other_bss "$iface" "$ssid" "$cur" a)"
+            if [ -n "$b5" ] && (( s5 >= PREFER_5GHZ_MIN )) && nm_sees "$iface" "$b5"; then
+                logger -t mt7902-smart-roam "$ssid: on 2.4 GHz ($cur, ${sig} dBm), moving to 5 GHz $b5 at ${s5} dBm"
+                last_switch=$now; weak_count=0
+                [ "$DRY_RUN" = 1 ] || { move_to "$iface" "$uuid" "$b5"; last_switch=$(date +%s); }
+                continue
+            fi
+        fi
+    fi
+
     if (( sig > WEAK )); then weak_count=0; continue; fi
     (( ++weak_count >= WEAK_CHECKS )) || continue
 
-    now=$(date +%s)
     (( now - last_switch >= SWITCH_GAP )) || continue
     if (( now - last_scan >= SCAN_GAP )); then
         nmcli device wifi rescan ifname "$iface" 2>/dev/null
@@ -86,12 +126,6 @@ while sleep "$CHECK"; do
     logger -t mt7902-smart-roam "$ssid: $cur at ${sig} dBm, moving to $best at ${best_sig} dBm"
     last_switch=$now; weak_count=0
     [ "$DRY_RUN" = 1 ] && continue
-    if ! nmcli connection up uuid "$uuid" ifname "$iface" ap "$best" >/dev/null 2>&1; then
-        logger -t mt7902-smart-roam "switch to $best failed, NetworkManager will reconnect"
-        continue
-    fi
-    now_bss=$(iw dev "$iface" link | awk '/^Connected to/{print $3}')
-    [ "$now_bss" = "$best" ] ||
-        logger -t mt7902-smart-roam "NetworkManager joined ${now_bss:-nothing} instead of $best"
+    move_to "$iface" "$uuid" "$best"
     last_switch=$(date +%s)
 done
