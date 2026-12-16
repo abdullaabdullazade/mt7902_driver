@@ -303,7 +303,14 @@ It does four things:
    -72 dBm or better, it moves there (checked every 2 minutes), because on
    2.4 GHz WiFi shares the radio with Bluetooth and the channels are crowded.
    For me that took the link from 13 to 60–80 Mbit/s with nothing to do by
-   hand. `PREFER_5GHZ=0` turns it off, `PREFER_5GHZ_MIN` sets the floor. The thresholds are environment variables in
+   hand. On 5 GHz it falls back to 2.4 GHz only below -78 dBm
+   (`LEAVE_5GHZ_BELOW`): the first version left 5 GHz at -72 for a 2.4 GHz AP
+   at -60, then the 5 GHz rule pulled it straight back — a move every two
+   minutes, each a few seconds offline. The gap between leaving (-78) and
+   returning (-72) stops that, and as a last guard, moving back to the AP it
+   just left within 15 minutes pauses all moves for 30 minutes
+   (`FLAP_WINDOW`, `FLAP_PAUSE`). `PREFER_5GHZ=0` turns 5 GHz preference off,
+   `PREFER_5GHZ_MIN` sets the floor. The thresholds are environment variables in
    `/etc/systemd/system/mt7902-smart-roam.service`
    (`WEAK`, `WEAK_CHECKS`, `MIN_TARGET`, `BETTER_BY`, `CHECK`, `SCAN_GAP`,
    `SWITCH_GAP`, `PREFER_5GHZ`, `PREFER_5GHZ_MIN`, `SCAN_GAP_5GHZ`;
