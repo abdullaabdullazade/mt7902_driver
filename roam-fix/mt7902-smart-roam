@@ -14,6 +14,9 @@ SWITCH_GAP=${SWITCH_GAP:-120} # s after a switch before the next one
 PREFER_5GHZ=${PREFER_5GHZ:-1}  # on 2.4 GHz, move to the same network's 5 GHz AP
 PREFER_5GHZ_MIN=${PREFER_5GHZ_MIN:--72} # dBm: ...if it is at least this strong
 SCAN_GAP_5GHZ=${SCAN_GAP_5GHZ:-120}     # s between scans looking for it
+LEAVE_5GHZ_BELOW=${LEAVE_5GHZ_BELOW:--78} # dBm: only then fall back from 5 to 2.4 GHz
+FLAP_WINDOW=${FLAP_WINDOW:-900}  # s: moving back to the AP just left within this...
+FLAP_PAUSE=${FLAP_PAUSE:-1800}   # s: ...is flapping; stop moving for this long
 DRY_RUN=${DRY_RUN:-0}
 
 last_scan=0; last_switch=0; weak_count=0
@@ -70,7 +73,20 @@ move_to() {
         logger -t mt7902-smart-roam "NetworkManager joined ${now_bss:-nothing} instead of $target"
 }
 
-last_scan_5g=0
+last_scan_5g=0; last_from=""; paused_until=0
+
+# Moving back to the AP we just left, soon after, means two rules or two APs
+# are fighting; every move is a few seconds without network. Refuse and pause.
+flapping() {
+    local target=$1 now=$2
+    (( now < paused_until )) && return 0
+    if [ "$target" = "$last_from" ] && (( now - last_switch < FLAP_WINDOW )); then
+        paused_until=$(( now + FLAP_PAUSE ))
+        logger -t mt7902-smart-roam "back to $target within $(( now - last_switch )) s would be flapping; not moving for $(( FLAP_PAUSE / 60 )) min"
+        return 0
+    fi
+    return 1
+}
 
 while sleep "$CHECK"; do
     iface=$(wifi_iface) || true
@@ -95,9 +111,10 @@ while sleep "$CHECK"; do
                 sleep 5
             fi
             read -r b5 s5 <<<"$(best_other_bss "$iface" "$ssid" "$cur" a)"
-            if [ -n "$b5" ] && (( s5 >= PREFER_5GHZ_MIN )) && nm_sees "$iface" "$b5"; then
+            if [ -n "$b5" ] && (( s5 >= PREFER_5GHZ_MIN )) && nm_sees "$iface" "$b5" &&
+               ! flapping "$b5" "$now"; then
                 logger -t mt7902-smart-roam "$ssid: on 2.4 GHz ($cur, ${sig} dBm), moving to 5 GHz $b5 at ${s5} dBm"
-                last_switch=$now; weak_count=0
+                last_from=$cur; last_switch=$now; weak_count=0
                 [ "$DRY_RUN" = 1 ] || { move_to "$iface" "$uuid" "$b5"; last_switch=$(date +%s); }
                 continue
             fi
@@ -117,14 +134,22 @@ while sleep "$CHECK"; do
     uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface")
     [ -n "$uuid" ] || continue
     band=$(nmcli -g 802-11-wireless.band connection show uuid "$uuid" 2>/dev/null)
+    # On 5 GHz a weak-ish signal is still better than 2.4 GHz with Bluetooth;
+    # look only at other 5 GHz APs until 5 GHz is really bad. Leaving below
+    # LEAVE_5GHZ_BELOW but returning from PREFER_5GHZ_MIN up keeps a gap, so
+    # the two rules cannot bounce the card between the bands.
+    if [ "$PREFER_5GHZ" = 1 ] && [ -z "$band" ] && (( freq > 4900 && sig >= LEAVE_5GHZ_BELOW )); then
+        band=a
+    fi
 
     read -r best best_sig <<<"$(best_other_bss "$iface" "$ssid" "$cur" "$band")"
     [ -n "$best" ] || continue
     (( best_sig >= MIN_TARGET && best_sig - sig >= BETTER_BY )) || continue
     nm_sees "$iface" "$best" || continue
+    flapping "$best" "$now" && continue
 
     logger -t mt7902-smart-roam "$ssid: $cur at ${sig} dBm, moving to $best at ${best_sig} dBm"
-    last_switch=$now; weak_count=0
+    last_from=$cur; last_switch=$now; weak_count=0
     [ "$DRY_RUN" = 1 ] && continue
     move_to "$iface" "$uuid" "$best"
     last_switch=$(date +%s)
