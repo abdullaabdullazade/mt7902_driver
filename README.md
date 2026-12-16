@@ -150,11 +150,17 @@ sudo iw reg set 00                                     # now
 
 Remove the file to go back. Whether your country actually allows a channel is
 a legal question this cannot answer for you: wireless-regdb may simply be out
-of date, or the channel may really be off-limits where you are. Once the 5 GHz
-network shows up, you can keep a profile on it with
-`nmcli connection modify <name> 802-11-wireless.band a` — for me that took the
-office link from 13 to 81 Mbit/s and the gateway ping from 33–165 ms to 1–4 ms,
-and Bluetooth stopped getting in the way (next entry).
+of date, or the channel may really be off-limits where you are. Also check
+nothing else forces a country back, e.g. a udev rule running `iw reg set XX`
+(`grep -r "reg set" /etc/udev/rules.d`) — one did on my machine.
+
+Once the 5 GHz network shows up, with [`--roam-fix`](#wifi-dies-after-moving-between-access-points)
+installed the laptop moves to it on its own. Without it, or to force it,
+`nmcli connection modify <name> 802-11-wireless.band a` — but then that
+profile fails wherever there is no 5 GHz, and NetworkManager may quietly make
+a second profile (`<name> 1`) without the lock. For me 5 GHz took the office
+link from 13 to 60–81 Mbit/s and the gateway ping from 33–165 ms to 1–4 ms, and
+Bluetooth stopped getting in the way (next entry).
 
 **WiFi slow or stalling while Bluetooth is on (2.4 GHz).** The MT7902 is one
 chip with one antenna for both WiFi and Bluetooth; the firmware takes turns
@@ -292,10 +298,16 @@ It does three things:
    interface — instead of roaming. That is a gap of about 7 seconds, where
    Windows roams without one, but only when the signal really is weak. It
    waits 2 minutes before the next move, so it does not bounce between two
-   APs, and stays within the band the profile is locked to (`802-11-wireless.band`). The thresholds are environment variables in
+   APs, and stays within the band the profile is locked to (`802-11-wireless.band`).
+   It also prefers 5 GHz: on 2.4 GHz, if the same network has a 5 GHz AP at
+   -72 dBm or better, it moves there (checked every 2 minutes), because on
+   2.4 GHz WiFi shares the radio with Bluetooth and the channels are crowded.
+   For me that took the link from 13 to 60–80 Mbit/s with nothing to do by
+   hand. `PREFER_5GHZ=0` turns it off, `PREFER_5GHZ_MIN` sets the floor. The thresholds are environment variables in
    `/etc/systemd/system/mt7902-smart-roam.service`
    (`WEAK`, `WEAK_CHECKS`, `MIN_TARGET`, `BETTER_BY`, `CHECK`, `SCAN_GAP`,
-   `SWITCH_GAP`; `DRY_RUN=1` only logs). The first version acted on a single
+   `SWITCH_GAP`, `PREFER_5GHZ`, `PREFER_5GHZ_MIN`, `SCAN_GAP_5GHZ`;
+   `DRY_RUN=1` only logs). The first version acted on a single
    bogus `-100 dBm` reading and moved me to a weaker AP for a 13-second gap;
    that is why it now averages, waits for three readings and has a floor.
 3. **Recovering if it hangs anyway.** A watchdog reloads the driver after 3
