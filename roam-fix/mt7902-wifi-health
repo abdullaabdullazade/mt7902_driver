@@ -1,0 +1,69 @@
+#!/bin/bash
+# Periodic self-check for the WiFi setup --roam-fix builds on. Repairs drift
+# that silently undoes it, logs what it did (journalctl -t mt7902-wifi-health):
+#
+# 1. Regulatory domain. If /etc/sysconfig/regdomain sets COUNTRY and a udev
+#    rule forces another one (`iw reg set XX`) at every boot, disable the rule:
+#    with the wrong country, 5 GHz channels vanish.
+# 2. Duplicate NetworkManager profiles. When a profile cannot connect (e.g. it
+#    is locked to 5 GHz and 5 GHz is not visible), NetworkManager quietly makes
+#    "<name> 1" for the same SSID without the lock, and the laptop ends up on
+#    2.4 GHz. Keep one profile per SSID: turn autoconnect off on the duplicate
+#    (nothing is deleted) and drop the band lock on the original, since the
+#    smart roaming service already moves to 5 GHz when it can.
+REGDOMAIN_FILE=${REGDOMAIN_FILE:-/etc/sysconfig/regdomain}
+FIX_DUPLICATES=${FIX_DUPLICATES:-1}
+
+log() { logger -t mt7902-wifi-health "$*"; }
+
+# Never changes the regulatory domain at runtime: `iw reg set` makes the card
+# reconnect, and switching away from a country and back can leave the kernel
+# on an intersection with 5 GHz channels disabled until cfg80211 is reloaded
+# (it happened while testing this). Instead remove the cause — a udev rule
+# that forces another country at every boot — so the next boot comes up with
+# the country the admin chose. Only acts when REGDOMAIN_FILE sets COUNTRY.
+check_regdomain() {
+    local want rule
+    [ -r "$REGDOMAIN_FILE" ] || return 0
+    want=$(sed -n 's/^COUNTRY=\(..\).*/\1/p' "$REGDOMAIN_FILE" | tail -1)
+    [ -n "$want" ] || return 0
+    for rule in /etc/udev/rules.d/*.rules; do
+        [ -e "$rule" ] || continue
+        grep -qE "iw reg set [A-Z0-9]{2}" "$rule" || continue
+        grep -qE "iw reg set $want\b" "$rule" && continue
+        mv "$rule" "$rule.disabled-by-mt7902" &&
+            log "$rule forced another country than $want ($REGDOMAIN_FILE); renamed to $rule.disabled-by-mt7902, takes effect at next boot"
+    done
+}
+
+check_duplicates() {
+    local line name uuid base buuid bband dband
+    [ "$FIX_DUPLICATES" = 1 ] || return 0
+    command -v nmcli >/dev/null || return 0
+    # NAME:UUID of every WiFi profile; NetworkManager names duplicates "<name> N"
+    nmcli -t -f NAME,UUID,TYPE connection show 2>/dev/null |
+        awk -F: '$3 == "802-11-wireless" { print $1 ":" $2 }' > "$tmp"
+    while IFS= read -r line; do
+        name=${line%:*}; uuid=${line##*:}
+        [[ "$name" =~ ^(.+)\ [0-9]+$ ]] || continue
+        base=${BASH_REMATCH[1]}
+        buuid=$(awk -F: -v n="$base" '$1 == n { print $2; exit }' "$tmp")
+        [ -n "$buuid" ] || continue
+        [ "$(nmcli -g 802-11-wireless.ssid connection show uuid "$uuid")" = \
+          "$(nmcli -g 802-11-wireless.ssid connection show uuid "$buuid")" ] || continue
+        [ "$(nmcli -g connection.autoconnect connection show uuid "$uuid")" = yes ] || continue
+
+        bband=$(nmcli -g 802-11-wireless.band connection show uuid "$buuid")
+        dband=$(nmcli -g 802-11-wireless.band connection show uuid "$uuid")
+        if [ -n "$bband" ] && [ -z "$dband" ]; then
+            nmcli connection modify uuid "$buuid" 802-11-wireless.band "" &&
+                log "'$base' was locked to band $bband; removed the lock (smart roaming prefers 5 GHz)"
+        fi
+        nmcli connection modify uuid "$uuid" connection.autoconnect no &&
+            log "'$name' duplicates '$base' (same SSID): autoconnect off, '$base' is used"
+    done < "$tmp"
+}
+
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+check_regdomain
+check_duplicates

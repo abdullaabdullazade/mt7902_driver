@@ -1536,11 +1536,23 @@ install_roam_fix() {
             else
                 warn "Smart roaming installed but did not start: systemctl status mt7902-smart-roam"
             fi
+            install -m 755 "$src/mt7902-wifi-health" /usr/local/sbin/mt7902-wifi-health
+            install -m 644 "$src/mt7902-wifi-health.service" /etc/systemd/system/mt7902-wifi-health.service
+            install -m 644 "$src/mt7902-wifi-health.timer" /etc/systemd/system/mt7902-wifi-health.timer
+            command -v restorecon &>/dev/null &&
+                restorecon /usr/local/sbin/mt7902-wifi-health /etc/systemd/system/mt7902-wifi-health.service \
+                    /etc/systemd/system/mt7902-wifi-health.timer 2>/dev/null || true
+            systemctl daemon-reload
+            if systemctl enable --now mt7902-wifi-health.timer &>/dev/null; then
+                ok "Self-check every 2 min: duplicate profiles, a udev rule forcing a country"
+            else
+                warn "Self-check installed but did not start: systemctl status mt7902-wifi-health.timer"
+            fi
         fi
     else
         warn "No systemd — skipped the watchdog"
     fi
-    echo -e "      ${DIM}Logs:   journalctl -t mt7902-no-roam -t mt7902-smart-roam -t mt7902-wifi-watchdog${NC}"
+    echo -e "      ${DIM}Logs:   journalctl -t mt7902-no-roam -t mt7902-smart-roam -t mt7902-wifi-watchdog -t mt7902-wifi-health${NC}"
     echo -e "      ${DIM}Remove: sudo ./uninstall.sh --roam-fix${NC}"
 }
 
