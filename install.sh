@@ -1536,6 +1536,9 @@ install_roam_fix() {
             else
                 warn "Smart roaming installed but did not start: systemctl status mt7902-smart-roam"
             fi
+            install -m 755 "$src/mt7902-band" /usr/local/bin/mt7902-band
+            command -v restorecon &>/dev/null && restorecon /usr/local/bin/mt7902-band 2>/dev/null || true
+            ok "mt7902-band: pick 2.4 GHz / 5 GHz / Auto yourself (menu, or: mt7902-band 24|5|auto)"
             install -m 755 "$src/mt7902-wifi-health" /usr/local/sbin/mt7902-wifi-health
             install -m 644 "$src/mt7902-wifi-health.service" /etc/systemd/system/mt7902-wifi-health.service
             install -m 644 "$src/mt7902-wifi-health.timer" /etc/systemd/system/mt7902-wifi-health.timer

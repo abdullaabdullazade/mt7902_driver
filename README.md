@@ -310,7 +310,29 @@ It does four things:
    returning (-72) stops that, and as a last guard, moving back to the AP it
    just left within 15 minutes pauses all moves for 30 minutes
    (`FLAP_WINDOW`, `FLAP_PAUSE`). `PREFER_5GHZ=0` turns 5 GHz preference off,
-   `PREFER_5GHZ_MIN` sets the floor. The thresholds are environment variables in
+   `PREFER_5GHZ_MIN` sets the floor. While a Bluetooth device is connected
+   (headphones, usually) the floor drops to -76 dBm (`BT_PREFER_5GHZ_MIN`):
+   on 2.4 GHz they take WiFi's airtime, so a weaker 5 GHz link is the better
+   deal then. It never touches a connection younger than two checks
+   (`STABLE_CHECKS`), so it cannot fight NetworkManager or a manual switch.
+
+   To choose yourself, run `mt7902-band`:
+
+   ```
+   $ mt7902-band
+   Network: office   Now on: 2.4 GHz (2437 MHz), -71 dBm   Mode: Auto
+
+     1) 2.4 GHz   (works further away, shares the radio with Bluetooth)
+     2) 5 GHz     (faster, no Bluetooth interference, shorter range)
+     3) Auto      (5 GHz when usable, otherwise 2.4 GHz)
+   Choose [1-3]:
+   ```
+
+   or `mt7902-band 24`, `mt7902-band 5`, `mt7902-band auto`,
+   `mt7902-band status`. It locks the current network's profile to that band
+   and reconnects; smart roaming then stays within it. It checks the band is
+   actually there first, and falls back to Auto if the connection fails, so
+   you are not left offline. The thresholds are environment variables in
    `/etc/systemd/system/mt7902-smart-roam.service`
    (`WEAK`, `WEAK_CHECKS`, `MIN_TARGET`, `BETTER_BY`, `CHECK`, `SCAN_GAP`,
    `SWITCH_GAP`, `PREFER_5GHZ`, `PREFER_5GHZ_MIN`, `SCAN_GAP_5GHZ`;
