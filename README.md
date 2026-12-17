@@ -311,9 +311,11 @@ It does four things:
    just left within 15 minutes pauses all moves for 30 minutes
    (`FLAP_WINDOW`, `FLAP_PAUSE`). `PREFER_5GHZ=0` turns 5 GHz preference off,
    `PREFER_5GHZ_MIN` sets the floor. While a Bluetooth device is connected
-   (headphones, usually) the floor drops to -76 dBm (`BT_PREFER_5GHZ_MIN`):
-   on 2.4 GHz they take WiFi's airtime, so a weaker 5 GHz link is the better
-   deal then. It never touches a connection younger than two checks
+   (headphones, usually) both limits move down together: it moves to 5 GHz
+   from -76 dBm (`BT_PREFER_5GHZ_MIN`) and stays there down to -82 dBm
+   (`BT_LEAVE_5GHZ_BELOW`). On 2.4 GHz Bluetooth takes WiFi's airtime, so a
+   weaker 5 GHz link is the better deal, and falling back to 2.4 GHz would put
+   WiFi right where Bluetooth is. The gap stays 6 dB either way. It never touches a connection younger than two checks
    (`STABLE_CHECKS`), so it cannot fight NetworkManager or a manual switch.
 
    To choose yourself, run `mt7902-band`:

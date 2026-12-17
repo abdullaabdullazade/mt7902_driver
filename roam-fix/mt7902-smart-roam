@@ -16,6 +16,7 @@ PREFER_5GHZ_MIN=${PREFER_5GHZ_MIN:--72} # dBm: ...if it is at least this strong
 SCAN_GAP_5GHZ=${SCAN_GAP_5GHZ:-120}     # s between scans looking for it
 LEAVE_5GHZ_BELOW=${LEAVE_5GHZ_BELOW:--78} # dBm: only then fall back from 5 to 2.4 GHz
 BT_PREFER_5GHZ_MIN=${BT_PREFER_5GHZ_MIN:--76} # dBm: 5 GHz floor while Bluetooth audio is connected
+BT_LEAVE_5GHZ_BELOW=${BT_LEAVE_5GHZ_BELOW:--82} # dBm: ...and stay on 5 GHz down to this
 STABLE_CHECKS=${STABLE_CHECKS:-2} # checks on the same AP, fully connected, before any move
 FLAP_WINDOW=${FLAP_WINDOW:-900}  # s: moving back to the AP just left within this...
 FLAP_PAUSE=${FLAP_PAUSE:-1800}   # s: ...is flapping; stop moving for this long
@@ -153,9 +154,13 @@ while sleep "$CHECK"; do
     band=$(nmcli -g 802-11-wireless.band connection show uuid "$uuid" 2>/dev/null)
     # On 5 GHz a weak-ish signal is still better than 2.4 GHz with Bluetooth;
     # look only at other 5 GHz APs until 5 GHz is really bad. Leaving below
-    # LEAVE_5GHZ_BELOW but returning from PREFER_5GHZ_MIN up keeps a gap, so
-    # the two rules cannot bounce the card between the bands.
-    if [ "$PREFER_5GHZ" = 1 ] && [ -z "$band" ] && (( freq > 4900 && sig >= LEAVE_5GHZ_BELOW )); then
+    # LEAVE_5GHZ_BELOW but returning from PREFER_5GHZ_MIN up keeps a 6 dB gap,
+    # so the two rules cannot bounce the card between the bands. With a
+    # Bluetooth device connected both limits move down together (-82 / -76):
+    # falling back to 2.4 GHz would put WiFi on the band Bluetooth is using.
+    leave=$LEAVE_5GHZ_BELOW; bt=""
+    if (( freq > 4900 )) && bt_connected; then leave=$BT_LEAVE_5GHZ_BELOW; bt=" (Bluetooth connected)"; fi
+    if [ "$PREFER_5GHZ" = 1 ] && [ -z "$band" ] && (( freq > 4900 && sig >= leave )); then
         band=a
     fi
 
@@ -165,7 +170,7 @@ while sleep "$CHECK"; do
     nm_sees "$iface" "$best" || continue
     flapping "$best" "$now" && continue
 
-    logger -t mt7902-smart-roam "$ssid: $cur at ${sig} dBm, moving to $best at ${best_sig} dBm"
+    logger -t mt7902-smart-roam "$ssid: $cur at ${sig} dBm, moving to $best at ${best_sig} dBm$bt"
     last_from=$cur; last_switch=$now; weak_count=0
     [ "$DRY_RUN" = 1 ] && continue
     move_to "$iface" "$uuid" "$best"
