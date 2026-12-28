@@ -48,6 +48,34 @@ Without that pull, main on your machine is still sitting where it was before and
 
 Now and then you've got a fix that isn't ready to merge but you want one person to try it, a reporter on the exact adapter that's failing, say. Push it as a branch and point them at it so they can clone that branch and install, or build it and send them the module directly. It stays off main until their result says it's good.
 
+## Asking someone to test
+
+Use the same words every time, so a tester knows what is coming and what to send back, and so we all ask for the same things. Fill in the name, the branch and the one line on what to do, and post it as is:
+
+    @<reporter> Would you try this on your adapter when you get a chance? TESTING.md at the top of the repo has the four steps. The fix is on branch `<branch>`:
+
+        git clone https://github.com/morrownr/mt76.git
+        cd mt76
+        git checkout <branch>
+        sudo sh install-driver.sh
+
+    If you already have the mt76 folder, skip the first line and run `git pull` once you are in it.
+
+    Reboot, then <what to do, in one line>.
+
+    Afterwards, please paste these back, whole:
+
+    1. `./check-driver.sh 2>&1 | tee mt76-diag.txt`, all of it
+    2. `sudo dmesg | grep -i mt7`, all of it
+    3. a few lines on what you did, how long it ran and what happened
+    4. if the installer stopped with an error, everything it printed
+
+    So you know what you'd be posting: the first shows your adapter, the driver in use and the link, network name included. The second shows only the kernel's own lines about the adapter.
+
+    Thanks for giving it a try.
+
+If the fix is already on main, write "The fix is on main now:" in place of the branch sentence and leave out the checkout line.
+
 ## Pulling a commit from openwrt/mt76
 
 Most of the real driver work comes from here. Point git at openwrt once, find the commit you want, copy it onto our tree, build-test it, push.
@@ -102,7 +130,7 @@ Two spots in the tree are intentionally not what openwrt/mt76 (or Felix's tree) 
 
 **RX NAPI is disabled once, not twice, on device removal.** mt7921e_unregister_device() and mt7925e_unregister_device() already disable every RX NAPI instance before mt76_dma_cleanup() runs. Upstream commit 332bbe9b2784 ("wifi: mt76: Disable napi when removing device"), 13b7e6a96a00 in mainline, added a second napi_disable() inside mt76_dma_cleanup() itself, and a second call with no napi_enable() in between hangs forever, because napi_disable() leaves NAPI_STATE_SCHED set until something clears it. We reverted that commit (#72). If a future cherry-pick from openwrt touches mt76_dma_cleanup() or either driver's unregister path, check whether it's reintroducing that same double-disable before taking it. mt7915 and any other driver that never disabled RX NAPI on its own before deleting it will regain the unload warnings that commit was written to fix, until mt7915 gets its own local napi_disable() the way mt7921e/mt7925e already have one.
 
-**mt792x sets NO_VIRTUAL_MONITOR, not WANT_MONITOR_VIF.** Upstream asks mac80211 for a virtual monitor vif on every mt792x chip. Felix's tree splits it by chip. We now skip the virtual monitor on all of them (#76). The reason: mac80211's ieee80211_set_monitor_channel() only assigns a real per-vif channel context to a monitor vif when NO_VIRTUAL_MONITOR is set; under WANT_MONITOR_VIF, an explicitly-created active monitor vif has no virtual-monitor state to attach to, so channel setup silently no-ops and active monitor never receives a chanctx or any beacons. NO_VIRTUAL_MONITOR fixes that; testing found no passive-monitor regression on mt7921 (USB and PCIe), mt7925 (USB), or MT7927 (all three bands). If a future cherry-pick touches the hw_set() calls in mt792x_core.c's init_wiphy and tries to reintroduce WANT_MONITOR_VIF or a per-chip split, keep NO_VIRTUAL_MONITOR unconditional unless upstream has separately fixed the underlying mac80211 gap for active monitor vifs.
+**mt792x sets NO_VIRTUAL_MONITOR, not WANT_MONITOR_VIF.** Upstream asks mac80211 for a virtual monitor vif on every mt792x chip. Felix's tree splits it by chip. We now skip the virtual monitor on all of them (#76). The reason: mac80211's ieee80211_set_monitor_channel() only assigns a real per-vif channel context to a monitor vif when NO_VIRTUAL_MONITOR is set; under WANT_MONITOR_VIF, an explicitly-created active monitor vif has no virtual-monitor state to attach to, so channel setup silently no-ops and active monitor never receives a chanctx or any beacons. NO_VIRTUAL_MONITOR fixes that; testing found no passive-monitor regression on mt7921 (USB and PCIe), mt7925 (USB), or MT7927 (all three bands). If a future cherry-pick touches the hw_set() calls in mt792x_core.c's init_wiphy and tries to reintroduce WANT_MONITOR_VIF or a per-chip split, keep NO_VIRTUAL_MONITOR unconditional unless upstream has separately fixed the underlying mac80211 gap for active monitor vifs. NO_VIRTUAL_MONITOR only exists from kernel 6.13, so the hw_set is guarded `#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)`. On kernels before 6.13 the `#else` sets WANT_MONITOR_VIF: without it those kernels get no monitor-vif flag at all and active monitor breaks (#18). This is not the per-chip split removed above — NO_VIRTUAL_MONITOR stays unconditional on every chip from 6.13 up, and the `#else` only covers kernels where NO_VIRTUAL_MONITOR does not exist. Keep both sides of that guard; a cherry-pick that drops the `#else` reintroduces #18 on 6.12.
 
 ## Keeping it building on old kernels
 

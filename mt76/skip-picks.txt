@@ -35,6 +35,23 @@ f3e79285  # USB TX leak, Eason's. Carried here as 69d63372, the same patch
 f8b59ca3  # fixes the PS buffering reverted here on 06-04. That code now needs mac80211 7.3
 06b69763  # mt7996 PS sync parsing, part of that same revert
 
+# Left out of the batch that caught up to openwrt 0936617d on 2026-11-11.
+f349872e  # firmware: update mt7990, mt7992 and mt7996 firmware to 202607. Not shipped here
+238538d7  # answer the flow priority query. Calls a mac80211 function no released kernel has, so the build breaks where WED is on
+
+# Left out of the batch that caught up to openwrt 10be1829 on 2026-12-07.
+b2f1c7af  # LEDs with only brightness_set_blocking, Josef's. Carried here as 141ac9a7, PR #139
+b54d7126  # mt7925 USB LED support, Josef's. Carried here as 509df0d0, PR #139
+a7aac40b  # mt7925 stops disabling RX NAPI on unload. Felix reverted it in b90770a6
+b90770a6  # that revert. The pair nets to nothing; RX NAPI is disabled once here, as before
+92caa524  # mt7915 PS sync on mt7986 and mt7981. Fixes code reverted here on 06-04
+e3cc8729  # mt7996 PS state at a reset. Calls the PS transition reverted here on 06-04
+4bbb6457  # mt7996 PS sync for MLD stations. Edits code reverted here on 06-04
+742a17cc  # mt7996 TWT state out of the PS flag. Same reverted code
+9925b032  # mt7915 TWT state out of the PS flag. Same reverted code
+5b0d855c  # mt7915 PS flag at a reset. Calls the PS transition reverted here on 06-04
+5b32ba14  # mt7915 rate update in power save. Edits code reverted here on 06-04
+
 # Section 2. Experimental/testing patches that have been merged here but have
 # not been sent upstream yet.
 #
@@ -42,7 +59,10 @@ f8b59ca3  # fixes the PS buffering reverted here on 06-04. That code now needs m
 # openwrt ones, so a bare id here would be counted as a skip and throw the
 # tally off.
 
-# (none)
+# mt7921: add an option to keep the chip awake (#132)
+#   PR #134. For MT7921 cards that fail to wake from power saving and log
+#   "driver own failed". Not for upstream as it stands: wireless maintainers
+#   resist module options, and this avoids the failure without fixing it.
 
 # Section 3. Patches that have merged here.
 #
@@ -51,10 +71,17 @@ f8b59ca3  # fixes the PS buffering reverted here on 06-04. That code now needs m
 # and show-picks offers it as something we are missing. At that point it wants
 # a line in section 1, with the reason being that we already carry it.
 
+# mt7921 and mt7925: keep the sniffer on for real monitor vifs
+#   Patches 1 and 2 of the active monitor series sent upstream on 2026-10-27,
+#   20261027195803.711995-2 and -3-lucid_duck@justthetip.ca. Bring back the
+#   capture that #76 loses after a scan. The mt7925 one is adapted to this tree.
+
 # mt7925: do not disable the NAPI of a missing WM2 queue on reset
 #   Ash's, merged 2026-10-04 as 9d5801f from PR #122. Not on the list yet.
 #   Upstream fixed the same crash another way in 0f7f2f6f, picked here
-#   2026-10-14. This check stays.
+#   2026-10-14. Replaced on 2026-12-07 by upstream's 271a7394, which disables
+#   the NAPI of every RX queue that exists and so covers this case on every
+#   chip. Nothing of the check is left here.
 
 # mt76_connac: scan 6 GHz wildcard requests passively on connac2
 #   Ash's, merged 2026-10-04 as ce4ee3e from PR #121. Not on the list yet.
